@@ -18,6 +18,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -27,20 +28,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -53,32 +41,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -96,6 +60,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -126,18 +91,19 @@ data class Album(
 
 class MainActivity : ComponentActivity() {
 
-    private val mediaItems = mutableStateOf<List<GalleryMedia>>(emptyList())
+    // Inisialisasi ViewModel (Otak aplikasi)
+    private val viewModel: GalleryViewModel by viewModels { 
+        GalleryViewModelFactory(applicationContext) 
+    }
+
     private val hasMediaPermission = mutableStateOf(false)
-    private val isLoading = mutableStateOf(true)
     private val clearSelectionTrigger = mutableStateOf(0)
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             updatePermissionState()
             if (hasMediaPermission.value) {
-                loadMediaAsync()
-            } else {
-                isLoading.value = false
+                viewModel.refreshMedia()
             }
         }
 
@@ -145,7 +111,7 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
                 clearSelectionTrigger.value += 1
-                loadMediaAsync()
+                viewModel.refreshMedia()
             }
         }
 
@@ -153,26 +119,26 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
                 clearSelectionTrigger.value += 1
-                loadMediaAsync()
+                viewModel.refreshMedia()
             }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
         updatePermissionState()
-        if (hasMediaPermission.value) {
-            loadMediaAsync()
-        } else {
+        if (!hasMediaPermission.value) {
             requestMediaPermission()
         }
 
         setContent {
             GalerikuTheme {
+                val media by viewModel.mediaItems.collectAsStateWithLifecycle()
+                val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+
                 GalleryScreen(
-                    media = mediaItems.value,
+                    media = media,
                     hasPermission = hasMediaPermission.value,
-                    isLoading = isLoading.value,
+                    isLoading = isLoading,
                     clearSelectionKey = clearSelectionTrigger.value,
                     onRequestPermission = ::requestMediaPermission,
                     onShare = ::shareMedia,
@@ -183,17 +149,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
-    }
-
-    private fun loadMediaAsync() {
-        isLoading.value = true
-        Thread {
-            val loaded = loadMedia()
-            runOnUiThread {
-                mediaItems.value = loaded
-                isLoading.value = false
-            }
-        }.start()
     }
 
     private fun requestedPermissions(): Array<String> {
@@ -220,81 +175,6 @@ class MainActivity : ComponentActivity() {
         hasMediaPermission.value = permissions.any { permission ->
             ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
         }
-    }
-
-    private fun loadMedia(): List<GalleryMedia> {
-        val result = mutableListOf<GalleryMedia>()
-        result += queryMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false)
-        result += queryMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
-        return result.sortedByDescending { it.dateAdded }
-    }
-
-    private fun queryMedia(collection: Uri, isVideo: Boolean): List<GalleryMedia> {
-        val result = mutableListOf<GalleryMedia>()
-        val projection = arrayOf(
-            MediaStore.MediaColumns._ID,
-            MediaStore.MediaColumns.DISPLAY_NAME,
-            MediaStore.MediaColumns.DATE_ADDED,
-            MediaStore.MediaColumns.MIME_TYPE,
-            MediaStore.MediaColumns.SIZE,
-            MediaStore.MediaColumns.WIDTH,
-            MediaStore.MediaColumns.HEIGHT,
-            MediaStore.MediaColumns.RELATIVE_PATH,
-            MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME
-        )
-
-        try {
-            contentResolver.query(
-                collection,
-                projection,
-                null,
-                null,
-                "${MediaStore.MediaColumns.DATE_ADDED} DESC"
-            )?.use { cursor ->
-                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                val nameColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
-                val dateColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
-                val mimeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
-                val sizeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
-                val widthColumn = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
-                val heightColumn = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
-                val relPathColumn = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
-                val albumColumn = cursor.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
-
-                while (cursor.moveToNext()) {
-                    val id = cursor.getLong(idColumn)
-                    val name = if (nameColumn >= 0) cursor.getString(nameColumn).orEmpty() else "Media"
-                    val dateAdded = if (dateColumn >= 0) cursor.getLong(dateColumn) else 0L
-                    val mimeType = if (mimeColumn >= 0) {
-                        cursor.getString(mimeColumn).orEmpty()
-                    } else if (isVideo) {
-                        "video/*"
-                    } else {
-                        "image/*"
-                    }
-                    val sizeBytes = if (sizeColumn >= 0) cursor.getLong(sizeColumn) else 0L
-                    val width = if (widthColumn >= 0) cursor.getInt(widthColumn) else 0
-                    val height = if (heightColumn >= 0) cursor.getInt(heightColumn) else 0
-                    val relPath = if (relPathColumn >= 0) cursor.getString(relPathColumn).orEmpty() else ""
-                    val album = if (albumColumn >= 0) cursor.getString(albumColumn).orEmpty() else ""
-
-                    result += GalleryMedia(
-                        uri = ContentUris.withAppendedId(collection, id),
-                        name = name.ifBlank { "Media" },
-                        album = album.ifBlank { "Lainnya" },
-                        relativePath = relPath.ifBlank { "-" },
-                        mimeType = mimeType,
-                        dateAdded = dateAdded,
-                        sizeBytes = sizeBytes,
-                        width = width,
-                        height = height,
-                        isVideo = isVideo
-                    )
-                }
-            }
-        } catch (_: Exception) { }
-
-        return result
     }
 
     private fun shareMedia(media: GalleryMedia) {
@@ -374,6 +254,17 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+// Factory sederhana untuk ViewModel agar bisa menerima Context
+class GalleryViewModelFactory(private val context: android.content.Context) : androidx.lifecycle.ViewModelProvider.Factory {
+    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+        if (modelClass.isAssignableFrom(GalleryViewModel::class.java)) {
+            @Suppress("UNCHECKED_CAST")
+            return GalleryViewModel(context) as T
+        }
+        throw IllegalArgumentException("Unknown ViewModel class")
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun GalleryScreen(
@@ -395,7 +286,6 @@ private fun GalleryScreen(
     var previewMediaIndex by remember { mutableStateOf<Int?>(null) }
     var detailMedia by remember { mutableStateOf<GalleryMedia?>(null) }
     var deleteCandidates by remember { mutableStateOf<List<GalleryMedia>>(emptyList()) }
-
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
 
@@ -465,9 +355,7 @@ private fun GalleryScreen(
                                     }
                                 }
                             ) {
-                                Text(
-                                    if (selectedUris.size == visibleMedia.size) "Batal semua" else "Pilih semua"
-                                )
+                                Text(if (selectedUris.size == visibleMedia.size) "Batal semua" else "Pilih semua")
                             }
                             TextButton(onClick = { exitSelectionMode() }) {
                                 Text("Batal")
@@ -547,9 +435,11 @@ private fun GalleryScreen(
             }
         } else if (isLoading) {
             Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-                Spacer(modifier = Modifier.height(16.dp))
-                Text("Memuat galeri...", modifier = Modifier.padding(top = 48.dp))
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircularProgressIndicator()
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text("Memuat galeri...", style = MaterialTheme.typography.bodyMedium)
+                }
             }
         } else {
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
@@ -562,7 +452,6 @@ private fun GalleryScreen(
                             Text("< Kembali ke Album")
                         }
                     }
-
                     if (!isSelectionMode) {
                         OutlinedTextField(
                             value = searchText,
@@ -572,7 +461,6 @@ private fun GalleryScreen(
                             singleLine = true
                         )
                     }
-
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -587,7 +475,6 @@ private fun GalleryScreen(
                             Text("Tap foto untuk memilih", style = MaterialTheme.typography.bodySmall)
                         }
                     }
-
                     if (visibleMedia.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text("Tidak ada media yang cocok")
@@ -743,14 +630,12 @@ private fun MediaDetailBottomSheet(
                 style = MaterialTheme.typography.bodyMedium
             )
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
             DetailRow(label = "Album", value = media.album)
             DetailRow(label = "Folder", value = media.relativePath)
             DetailRow(label = "Resolusi", value = resolutionText)
             DetailRow(label = "Ukuran", value = formattedSize)
             DetailRow(label = "Tanggal", value = formattedDate)
             DetailRow(label = "Format", value = media.mimeType.ifBlank { "-" })
-
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -783,6 +668,7 @@ private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(12.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant) // Placeholder background
         ) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
@@ -796,7 +682,7 @@ private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
         }
         Spacer(Modifier.height(8.dp))
         Text(text = album.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
-        Text(text = "${album.count} item", fontSize = 12.sp, color = Color.Gray)
+        Text(text = "${album.count} item", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -829,12 +715,12 @@ private fun MediaThumbnail(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surfaceVariant) // Placeholder warna abu saat loading
                 .graphicsLayer(
                     scaleX = if (isSelected) 0.92f else 1f,
                     scaleY = if (isSelected) 0.92f else 1f
                 )
         )
-
         if (isSelected) {
             Box(
                 modifier = Modifier
@@ -842,7 +728,6 @@ private fun MediaThumbnail(
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
             )
         }
-
         if (isSelectionMode) {
             Surface(
                 modifier = Modifier
@@ -865,7 +750,6 @@ private fun MediaThumbnail(
                 }
             }
         }
-
         Box(modifier = Modifier.fillMaxSize().padding(6.dp)) {
             Text(
                 text = if (media.isVideo) "▶" else "",
@@ -897,9 +781,8 @@ private fun MediaPreviewDialog(
     ) {
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
             Column(modifier = Modifier.fillMaxSize()) {
-
                 val currentMedia = mediaList[pagerState.currentPage]
-
+                
                 AnimatedVisibility(visible = !isImmersive) {
                     Row(
                         modifier = Modifier
@@ -972,16 +855,28 @@ private fun MediaPreviewDialog(
     }
 }
 
-// PINCH TO ZOOM (TANPA DOUBLE TAP & AMAN SAAT SCALE <= 1F)
+// ✅ PERBAIKAN ZOOM: Diberi batas (clamp) agar gambar tidak terbang keluar layar saat di-drag
 @Composable
 fun ZoomableImage(uri: Uri, contentDescription: String) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-
+    
     val state = rememberTransformableState { zoomChange, offsetChange, _ ->
-        val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
-        scale = nextScale
-        offset = if (nextScale > 1f) offset + offsetChange else Offset.Zero
+        val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+        
+        // Logika batas agar gambar tidak hilang saat di-zoom dan digeser
+        val newOffset = if (newScale > 1f) {
+            // Batasi pergeseran maksimal agar tetap di dalam area layar
+            val maxOffset = (newScale - 1f) * 500f // Nilai aman untuk batas geser
+            val newX = (offset.x + offsetChange.x).coerceIn(-maxOffset, maxOffset)
+            val newY = (offset.y + offsetChange.y).coerceIn(-maxOffset, maxOffset)
+            Offset(newX, newY)
+        } else {
+            Offset.Zero
+        }
+        
+        scale = newScale
+        offset = newOffset
     }
 
     Box(
@@ -1004,7 +899,6 @@ fun ZoomableImage(uri: Uri, contentDescription: String) {
                     translationX = offset.x,
                     translationY = offset.y
                 )
-                // KUNCI ANTI KONFLIK: Transformable cuma aktif kalau lagi di-zoom
                 .then(
                     if (scale > 1f) {
                         Modifier.transformable(state = state)
@@ -1027,6 +921,7 @@ private fun VideoPlayer(uri: Uri, modifier: Modifier = Modifier) {
         }
     }
     DisposableEffect(player) { onDispose { player.release() } }
+
     AndroidView(
         modifier = modifier,
         factory = { viewContext ->
