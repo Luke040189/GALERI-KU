@@ -56,7 +56,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -489,15 +488,7 @@ private fun GalleryScreen(
     detailMedia?.let { item ->
         MediaDetailBottomSheet(
             media = item,
-            onDismiss = { detailMedia = null },
-            onSetWallpaper = {
-                detailMedia = null
-                onSetWallpaper(it)
-            },
-            onDelete = {
-                detailMedia = null
-                deleteCandidate = it
-            }
+            onDismiss = { detailMedia = null }
         )
     }
 
@@ -539,9 +530,7 @@ private fun GalleryScreen(
 @Composable
 private fun MediaDetailBottomSheet(
     media: GalleryMedia,
-    onDismiss: () -> Unit,
-    onSetWallpaper: (GalleryMedia) -> Unit,
-    onDelete: (GalleryMedia) -> Unit
+    onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -589,27 +578,7 @@ private fun MediaDetailBottomSheet(
             DetailRow(label = "Tanggal", value = formattedDate)
             DetailRow(label = "Format", value = media.mimeType.ifBlank { "-" })
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp, bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (!media.isVideo) {
-                    Button(
-                        onClick = { onSetWallpaper(media) },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text("Set Wallpaper")
-                    }
-                }
-                OutlinedButton(
-                    onClick = { onDelete(media) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text("Hapus")
-                }
-            }
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -762,7 +731,7 @@ private fun MediaPreviewDialog(
                     ) {
                         if (!currentMedia.isVideo) {
                             TextButton(onClick = { onSetWallpaper(currentMedia) }) {
-                                Text("Wallpaper", color = Color.White)
+                                Text("Set Wallpaper", color = Color.White)
                             }
                         }
                         TextButton(onClick = { onShare(currentMedia) }) {
