@@ -1,7 +1,9 @@
 package com.luke040189.galeriku
 
 import android.Manifest
+import android.app.Activity
 import android.app.PendingIntent
+import android.app.WallpaperManager
 import android.content.ContentUris
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -9,6 +11,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.text.format.DateFormat
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,6 +21,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -45,16 +50,20 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -84,14 +93,19 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.luke040189.galeriku.ui.theme.GalerikuTheme
+import java.util.Date
 import java.util.Locale
 
 data class GalleryMedia(
     val uri: Uri,
     val name: String,
     val album: String,
+    val relativePath: String,
     val mimeType: String,
     val dateAdded: Long,
+    val sizeBytes: Long,
+    val width: Int,
+    val height: Int,
     val isVideo: Boolean
 )
 
@@ -118,13 +132,17 @@ class MainActivity : ComponentActivity() {
         }
 
     private val deleteConfirmationLauncher =
-        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-            loadMediaAsync()
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                loadMediaAsync()
+            }
         }
 
     private val legacyDeleteLauncher =
-        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            loadMediaAsync()
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                loadMediaAsync()
+            }
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -145,7 +163,8 @@ class MainActivity : ComponentActivity() {
                     isLoading = isLoading.value,
                     onRequestPermission = ::requestMediaPermission,
                     onShare = ::shareMedia,
-                    onDelete = ::requestDelete
+                    onDelete = ::requestDelete,
+                    onSetWallpaper = ::setAsWallpaper
                 )
             }
         }
@@ -202,30 +221,58 @@ class MainActivity : ComponentActivity() {
             MediaStore.MediaColumns.DISPLAY_NAME,
             MediaStore.MediaColumns.DATE_ADDED,
             MediaStore.MediaColumns.MIME_TYPE,
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.WIDTH,
+            MediaStore.MediaColumns.HEIGHT,
+            MediaStore.MediaColumns.RELATIVE_PATH,
             MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME
         )
 
         try {
-            contentResolver.query(collection, projection, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
+            contentResolver.query(
+                collection,
+                projection,
+                null,
+                null,
+                "${MediaStore.MediaColumns.DATE_ADDED} DESC"
+            )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
                 val nameColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
                 val dateColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
                 val mimeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                val sizeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val widthColumn = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH)
+                val heightColumn = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
+                val relPathColumn = cursor.getColumnIndex(MediaStore.MediaColumns.RELATIVE_PATH)
                 val albumColumn = cursor.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
                     val name = if (nameColumn >= 0) cursor.getString(nameColumn).orEmpty() else "Media"
                     val dateAdded = if (dateColumn >= 0) cursor.getLong(dateColumn) else 0L
-                    val mimeType = if (mimeColumn >= 0) cursor.getString(mimeColumn).orEmpty() else if (isVideo) "video/*" else "image/*"
+                    val mimeType = if (mimeColumn >= 0) {
+                        cursor.getString(mimeColumn).orEmpty()
+                    } else if (isVideo) {
+                        "video/*"
+                    } else {
+                        "image/*"
+                    }
+                    val sizeBytes = if (sizeColumn >= 0) cursor.getLong(sizeColumn) else 0L
+                    val width = if (widthColumn >= 0) cursor.getInt(widthColumn) else 0
+                    val height = if (heightColumn >= 0) cursor.getInt(heightColumn) else 0
+                    val relPath = if (relPathColumn >= 0) cursor.getString(relPathColumn).orEmpty() else ""
                     val album = if (albumColumn >= 0) cursor.getString(albumColumn).orEmpty() else ""
 
                     result += GalleryMedia(
                         uri = ContentUris.withAppendedId(collection, id),
-                        name = name,
+                        name = name.ifBlank { "Media" },
                         album = album.ifBlank { "Lainnya" },
+                        relativePath = relPath.ifBlank { "-" },
                         mimeType = mimeType,
                         dateAdded = dateAdded,
+                        sizeBytes = sizeBytes,
+                        width = width,
+                        height = height,
                         isVideo = isVideo
                     )
                 }
@@ -237,24 +284,53 @@ class MainActivity : ComponentActivity() {
 
     private fun shareMedia(media: GalleryMedia) {
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = media.mimeType
+            type = media.mimeType.ifBlank { if (media.isVideo) "video/*" else "image/*" }
             putExtra(Intent.EXTRA_STREAM, media.uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         startActivity(Intent.createChooser(intent, "Bagikan media"))
     }
 
+    private fun setAsWallpaper(media: GalleryMedia) {
+        if (media.isVideo) {
+            Toast.makeText(this, "Hanya foto yang bisa dijadikan wallpaper", Toast.LENGTH_SHORT).show()
+            return
+        }
+        try {
+            val wallpaperManager = WallpaperManager.getInstance(this)
+            val intent = wallpaperManager.getCropAndSetWallpaperIntent(media.uri).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        } catch (exception: Exception) {
+            Toast.makeText(
+                this,
+                "Tidak bisa membuka pengaturan wallpaper: ${exception.localizedMessage ?: "coba lagi"}",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     private fun requestDelete(media: GalleryMedia) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val pendingIntent: PendingIntent = MediaStore.createDeleteRequest(contentResolver, listOf(media.uri))
-                deleteConfirmationLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
+                val pendingIntent: PendingIntent = MediaStore.createDeleteRequest(
+                    contentResolver,
+                    listOf(media.uri)
+                )
+                deleteConfirmationLauncher.launch(
+                    IntentSenderRequest.Builder(pendingIntent.intentSender).build()
+                )
             } else {
                 val intent = Intent(Intent.ACTION_DELETE).apply { data = media.uri }
                 legacyDeleteLauncher.launch(intent)
             }
         } catch (exception: Exception) {
-            Toast.makeText(this, "Tidak bisa menghapus media: ${exception.localizedMessage ?: "coba lagi"}", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                this,
+                "Tidak bisa menghapus media: ${exception.localizedMessage ?: "coba lagi"}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 }
@@ -267,13 +343,15 @@ private fun GalleryScreen(
     isLoading: Boolean,
     onRequestPermission: () -> Unit,
     onShare: (GalleryMedia) -> Unit,
-    onDelete: (GalleryMedia) -> Unit
+    onDelete: (GalleryMedia) -> Unit,
+    onSetWallpaper: (GalleryMedia) -> Unit
 ) {
     var currentTab by remember { mutableStateOf(0) }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var searchText by remember { mutableStateOf("") }
     var newestFirst by remember { mutableStateOf(true) }
     var previewMediaIndex by remember { mutableStateOf<Int?>(null) }
+    var detailMedia by remember { mutableStateOf<GalleryMedia?>(null) }
     var deleteCandidate by remember { mutableStateOf<GalleryMedia?>(null) }
 
     val albums = remember(media) {
@@ -294,8 +372,12 @@ private fun GalleryScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { 
-                Text(if (selectedAlbum != null) selectedAlbum!! else if (currentTab == 0) "Semua Foto" else "Album") 
+            TopAppBar(title = {
+                Text(
+                    if (selectedAlbum != null) selectedAlbum!!
+                    else if (currentTab == 0) "Semua Foto"
+                    else "Album"
+                )
             })
         },
         bottomBar = {
@@ -335,11 +417,14 @@ private fun GalleryScreen(
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 if (currentTab == 0) {
                     if (selectedAlbum != null) {
-                        TextButton(onClick = { selectedAlbum = null }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        TextButton(
+                            onClick = { selectedAlbum = null },
+                            modifier = Modifier.padding(horizontal = 8.dp)
+                        ) {
                             Text("< Kembali ke Album")
                         }
                     }
-                    
+
                     OutlinedTextField(
                         value = searchText,
                         onValueChange = { searchText = it },
@@ -374,8 +459,9 @@ private fun GalleryScreen(
                                 key = { _, item -> item.uri.toString() }
                             ) { index, item ->
                                 MediaThumbnail(
-                                    media = item, 
-                                    onClick = { previewMediaIndex = index }
+                                    media = item,
+                                    onClick = { previewMediaIndex = index },
+                                    onLongClick = { detailMedia = item }
                                 )
                             }
                         }
@@ -400,13 +486,29 @@ private fun GalleryScreen(
         }
     }
 
+    detailMedia?.let { item ->
+        MediaDetailBottomSheet(
+            media = item,
+            onDismiss = { detailMedia = null },
+            onSetWallpaper = {
+                detailMedia = null
+                onSetWallpaper(it)
+            },
+            onDelete = {
+                detailMedia = null
+                deleteCandidate = it
+            }
+        )
+    }
+
     previewMediaIndex?.let { index ->
         MediaPreviewDialog(
             mediaList = visibleMedia,
             initialIndex = index,
             onDismiss = { previewMediaIndex = null },
             onShare = { onShare(it) },
-            onDelete = { deleteCandidate = it }
+            onDelete = { deleteCandidate = it },
+            onSetWallpaper = { onSetWallpaper(it) }
         )
     }
 
@@ -416,9 +518,117 @@ private fun GalleryScreen(
             title = { Text("Hapus media?") },
             text = { Text("Android mungkin akan meminta konfirmasi sebelum file dihapus.") },
             confirmButton = {
-                TextButton(onClick = { deleteCandidate = null; previewMediaIndex = null; onDelete(item) }) { Text("Hapus") }
+                TextButton(
+                    onClick = {
+                        deleteCandidate = null
+                        previewMediaIndex = null
+                        onDelete(item)
+                    }
+                ) {
+                    Text("Hapus")
+                }
             },
-            dismissButton = { TextButton(onClick = { deleteCandidate = null }) { Text("Batal") } }
+            dismissButton = {
+                TextButton(onClick = { deleteCandidate = null }) { Text("Batal") }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MediaDetailBottomSheet(
+    media: GalleryMedia,
+    onDismiss: () -> Unit,
+    onSetWallpaper: (GalleryMedia) -> Unit,
+    onDelete: (GalleryMedia) -> Unit
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val formattedSize = remember(media.sizeBytes) {
+        if (media.sizeBytes > 0L) Formatter.formatFileSize(context, media.sizeBytes) else "-"
+    }
+    val formattedDate = remember(media.dateAdded) {
+        if (media.dateAdded > 0L) {
+            DateFormat.format("dd MMM yyyy, HH:mm", Date(media.dateAdded * 1000L)).toString()
+        } else {
+            "-"
+        }
+    }
+    val resolutionText = if (media.width > 0 && media.height > 0) {
+        "${media.width} x ${media.height} px"
+    } else {
+        "-"
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = media.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = if (media.isVideo) "Tipe: Video" else "Tipe: Foto",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+            DetailRow(label = "Album", value = media.album)
+            DetailRow(label = "Folder", value = media.relativePath)
+            DetailRow(label = "Resolusi", value = resolutionText)
+            DetailRow(label = "Ukuran", value = formattedSize)
+            DetailRow(label = "Tanggal", value = formattedDate)
+            DetailRow(label = "Format", value = media.mimeType.ifBlank { "-" })
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp, bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (!media.isVideo) {
+                    Button(
+                        onClick = { onSetWallpaper(media) },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Set Wallpaper")
+                    }
+                }
+                OutlinedButton(
+                    onClick = { onDelete(media) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Hapus")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium
         )
     }
 }
@@ -448,15 +658,23 @@ private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaThumbnail(media: GalleryMedia, onClick: () -> Unit) {
+private fun MediaThumbnail(
+    media: GalleryMedia,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
     Box(
         modifier = Modifier
             .padding(2.dp)
             .fillMaxWidth()
             .aspectRatio(1f)
             .clip(RoundedCornerShape(4.dp))
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
@@ -485,28 +703,37 @@ private fun MediaPreviewDialog(
     initialIndex: Int,
     onDismiss: () -> Unit,
     onShare: (GalleryMedia) -> Unit,
-    onDelete: (GalleryMedia) -> Unit
+    onDelete: (GalleryMedia) -> Unit,
+    onSetWallpaper: (GalleryMedia) -> Unit
 ) {
     val pagerState = rememberPagerState(initialPage = initialIndex) { mediaList.size }
     var isImmersive by remember { mutableStateOf(false) }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
             Column(modifier = Modifier.fillMaxSize()) {
-                
+
                 val currentMedia = mediaList[pagerState.currentPage]
-                
+
                 AnimatedVisibility(visible = !isImmersive) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp), 
-                        horizontalArrangement = Arrangement.SpaceBetween, 
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(text = currentMedia.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text(
+                            text = currentMedia.name,
+                            color = Color.White,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1
+                        )
                         TextButton(onClick = onDismiss) { Text("Tutup", color = Color.White) }
                     }
                 }
-                
+
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.weight(1f).fillMaxWidth()
@@ -517,7 +744,7 @@ private fun MediaPreviewDialog(
                             .fillMaxSize()
                             .pointerInput(Unit) {
                                 detectTapGestures(onTap = { isImmersive = !isImmersive })
-                            }, 
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         if (media.isVideo) {
@@ -527,14 +754,23 @@ private fun MediaPreviewDialog(
                         }
                     }
                 }
-                
+
                 AnimatedVisibility(visible = !isImmersive) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp), 
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { onShare(currentMedia) }) { Text("Bagikan", color = Color.White) }
-                        TextButton(onClick = { onDelete(currentMedia) }) { Text("Hapus", color = Color.White) }
+                        if (!currentMedia.isVideo) {
+                            TextButton(onClick = { onSetWallpaper(currentMedia) }) {
+                                Text("Wallpaper", color = Color.White)
+                            }
+                        }
+                        TextButton(onClick = { onShare(currentMedia) }) {
+                            Text("Bagikan", color = Color.White)
+                        }
+                        TextButton(onClick = { onDelete(currentMedia) }) {
+                            Text("Hapus", color = Color.White)
+                        }
                     }
                 }
             }
@@ -547,7 +783,7 @@ private fun MediaPreviewDialog(
 fun ZoomableImage(uri: Uri, contentDescription: String) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
-    
+
     val state = rememberTransformableState { zoomChange, offsetChange, _ ->
         scale = (scale * zoomChange).coerceIn(1f, 5f)
         if (scale > 1f) {
