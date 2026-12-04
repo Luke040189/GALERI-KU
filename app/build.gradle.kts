@@ -16,6 +16,19 @@ android {
         versionName = "1.0"
     }
 
+    // INI DIA BLOK SAKTINYA BUAT VERSI RELEASE (ANTI LAG)
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            signingConfig = signingConfigs.getByName("debug") // Biar bisa diinstall
+        }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -41,6 +54,10 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    
+    // Tambahan buat fitur Pager (Swipe Kiri-Kanan)
+    implementation("androidx.compose.foundation:foundation") 
+
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
     // Memuat thumbnail foto/video dari URI MediaStore.
