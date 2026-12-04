@@ -57,7 +57,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,7 +85,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.luke040189.galeriku.ui.theme.GalerikuTheme
 import java.util.Locale
-import kotlinx.coroutines.delay
 
 data class GalleryMedia(
     val uri: Uri,
@@ -457,7 +455,7 @@ private fun MediaThumbnail(media: GalleryMedia, onClick: () -> Unit) {
             .padding(2.dp)
             .fillMaxWidth()
             .aspectRatio(1f)
-            .clip(RoundedCornerShape(4.dp)) // Sudut melengkung modern
+            .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
     ) {
         AsyncImage(
@@ -490,7 +488,7 @@ private fun MediaPreviewDialog(
     onDelete: (GalleryMedia) -> Unit
 ) {
     val pagerState = rememberPagerState(initialPage = initialIndex) { mediaList.size }
-    var isImmersive by remember { mutableStateOf(false) } // State buat nyembunyiin UI
+    var isImmersive by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
@@ -498,7 +496,6 @@ private fun MediaPreviewDialog(
                 
                 val currentMedia = mediaList[pagerState.currentPage]
                 
-                // Header (Sembunyi kalau immersive)
                 AnimatedVisibility(visible = !isImmersive) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(16.dp), 
@@ -510,7 +507,6 @@ private fun MediaPreviewDialog(
                     }
                 }
                 
-                // Area Pager
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.weight(1f).fillMaxWidth()
@@ -520,7 +516,7 @@ private fun MediaPreviewDialog(
                         modifier = Modifier
                             .fillMaxSize()
                             .pointerInput(Unit) {
-                                detectTapGestures(onTap = { isImmersive = !isImmersive }) // Tap buat toggle UI
+                                detectTapGestures(onTap = { isImmersive = !isImmersive })
                             }, 
                         contentAlignment = Alignment.Center
                     ) {
@@ -532,7 +528,6 @@ private fun MediaPreviewDialog(
                     }
                 }
                 
-                // Footer (Sembunyi kalau immersive)
                 AnimatedVisibility(visible = !isImmersive) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(16.dp), 
@@ -547,7 +542,7 @@ private fun MediaPreviewDialog(
     }
 }
 
-// FITUR DOUBLE TAP & PINCH TO ZOOM
+// FITUR DOUBLE TAP & PINCH TO ZOOM (VERSI ANTI KONFLIK)
 @Composable
 fun ZoomableImage(uri: Uri, contentDescription: String) {
     var scale by remember { mutableStateOf(1f) }
@@ -569,7 +564,6 @@ fun ZoomableImage(uri: Uri, contentDescription: String) {
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = {
-                        // Logika Double Tap
                         scale = if (scale > 1.5f) 1f else 2.5f
                         offset = Offset.Zero
                     }
@@ -591,7 +585,14 @@ fun ZoomableImage(uri: Uri, contentDescription: String) {
                     translationX = offset.x,
                     translationY = offset.y
                 )
-                .transformable(state = state)
+                // KUNCI ANTI KONFLIK: Transformable cuma aktif kalau lagi di-zoom
+                .then(
+                    if (scale > 1f) {
+                        Modifier.transformable(state = state)
+                    } else {
+                        Modifier
+                    }
+                )
         )
     }
 }
