@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -32,19 +31,24 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -53,13 +57,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
@@ -75,6 +82,12 @@ data class GalleryMedia(
     val mimeType: String,
     val dateAdded: Long,
     val isVideo: Boolean
+)
+
+data class Album(
+    val name: String,
+    val coverUri: Uri,
+    val count: Int
 )
 
 class MainActivity : ComponentActivity() {
@@ -132,12 +145,10 @@ class MainActivity : ComponentActivity() {
                 Manifest.permission.READ_MEDIA_VIDEO,
                 Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
             )
-
             Build.VERSION.SDK_INT >= 33 -> arrayOf(
                 Manifest.permission.READ_MEDIA_IMAGES,
                 Manifest.permission.READ_MEDIA_VIDEO
             )
-
             else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
     }
@@ -149,32 +160,19 @@ class MainActivity : ComponentActivity() {
     private fun updatePermissionState() {
         val permissions = requestedPermissions()
         hasMediaPermission.value = permissions.any { permission ->
-            ContextCompat.checkSelfPermission(this, permission) ==
-                PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
         }
     }
 
     private fun loadMedia(): List<GalleryMedia> {
         val result = mutableListOf<GalleryMedia>()
-
-        result += queryMedia(
-            collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            isVideo = false
-        )
-        result += queryMedia(
-            collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-            isVideo = true
-        )
-
+        result += queryMedia(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false)
+        result += queryMedia(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
         return result.sortedByDescending { it.dateAdded }
     }
 
-    private fun queryMedia(
-        collection: Uri,
-        isVideo: Boolean
-    ): List<GalleryMedia> {
+    private fun queryMedia(collection: Uri, isVideo: Boolean): List<GalleryMedia> {
         val result = mutableListOf<GalleryMedia>()
-
         val projection = arrayOf(
             MediaStore.MediaColumns._ID,
             MediaStore.MediaColumns.DISPLAY_NAME,
@@ -184,48 +182,19 @@ class MainActivity : ComponentActivity() {
         )
 
         try {
-            contentResolver.query(
-                collection,
-                projection,
-                null,
-                null,
-                "${MediaStore.MediaColumns.DATE_ADDED} DESC"
-            )?.use { cursor ->
-                val idColumn =
-                    cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
-                val nameColumn =
-                    cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
-                val dateColumn =
-                    cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
-                val mimeColumn =
-                    cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
-                val albumColumn =
-                    cursor.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
+            contentResolver.query(collection, projection, null, null, "${MediaStore.MediaColumns.DATE_ADDED} DESC")?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns._ID)
+                val nameColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME)
+                val dateColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
+                val mimeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE)
+                val albumColumn = cursor.getColumnIndex(MediaStore.Images.ImageColumns.BUCKET_DISPLAY_NAME)
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idColumn)
-                    val name = if (nameColumn >= 0) {
-                        cursor.getString(nameColumn).orEmpty()
-                    } else {
-                        "Media"
-                    }
-                    val dateAdded = if (dateColumn >= 0) {
-                        cursor.getLong(dateColumn)
-                    } else {
-                        0L
-                    }
-                    val mimeType = if (mimeColumn >= 0) {
-                        cursor.getString(mimeColumn).orEmpty()
-                    } else if (isVideo) {
-                        "video/*"
-                    } else {
-                        "image/*"
-                    }
-                    val album = if (albumColumn >= 0) {
-                        cursor.getString(albumColumn).orEmpty()
-                    } else {
-                        ""
-                    }
+                    val name = if (nameColumn >= 0) cursor.getString(nameColumn).orEmpty() else "Media"
+                    val dateAdded = if (dateColumn >= 0) cursor.getLong(dateColumn) else 0L
+                    val mimeType = if (mimeColumn >= 0) cursor.getString(mimeColumn).orEmpty() else if (isVideo) "video/*" else "image/*"
+                    val album = if (albumColumn >= 0) cursor.getString(albumColumn).orEmpty() else ""
 
                     result += GalleryMedia(
                         uri = ContentUris.withAppendedId(collection, id),
@@ -237,11 +206,7 @@ class MainActivity : ComponentActivity() {
                     )
                 }
             }
-        } catch (_: SecurityException) {
-            // Bisa terjadi jika izin untuk jenis media ini tidak diberikan.
-        } catch (_: IllegalArgumentException) {
-            // Abaikan kolom yang tidak tersedia pada perangkat tertentu.
-        }
+        } catch (_: Exception) { }
 
         return result
     }
@@ -258,24 +223,14 @@ class MainActivity : ComponentActivity() {
     private fun requestDelete(media: GalleryMedia) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val pendingIntent: PendingIntent =
-                    MediaStore.createDeleteRequest(contentResolver, listOf(media.uri))
-
-                deleteConfirmationLauncher.launch(
-                    IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-                )
+                val pendingIntent: PendingIntent = MediaStore.createDeleteRequest(contentResolver, listOf(media.uri))
+                deleteConfirmationLauncher.launch(IntentSenderRequest.Builder(pendingIntent.intentSender).build())
             } else {
-                val intent = Intent(Intent.ACTION_DELETE).apply {
-                    data = media.uri
-                }
+                val intent = Intent(Intent.ACTION_DELETE).apply { data = media.uri }
                 legacyDeleteLauncher.launch(intent)
             }
         } catch (exception: Exception) {
-            Toast.makeText(
-                this,
-                "Tidak bisa menghapus media: ${exception.localizedMessage ?: "coba lagi"}",
-                Toast.LENGTH_LONG
-            ).show()
+            Toast.makeText(this, "Tidak bisa menghapus media: ${exception.localizedMessage ?: "coba lagi"}", Toast.LENGTH_LONG).show()
         }
     }
 }
@@ -289,121 +244,121 @@ private fun GalleryScreen(
     onShare: (GalleryMedia) -> Unit,
     onDelete: (GalleryMedia) -> Unit
 ) {
+    var currentTab by remember { mutableStateOf(0) } // 0 = Foto, 1 = Album
+    var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var searchText by remember { mutableStateOf("") }
-    var selectedAlbum by remember { mutableStateOf("Semua") }
     var newestFirst by remember { mutableStateOf(true) }
     var previewMedia by remember { mutableStateOf<GalleryMedia?>(null) }
     var deleteCandidate by remember { mutableStateOf<GalleryMedia?>(null) }
 
+    // Grouping media menjadi Album
     val albums = remember(media) {
-        media.map { it.album }.distinct().sorted()
+        media.groupBy { it.album }
+            .map { (name, items) -> Album(name, items.first().uri, items.size) }
+            .sortedByDescending { it.count }
     }
 
-    val visibleMedia = remember(media, searchText, selectedAlbum, newestFirst) {
+    val visibleMedia = remember(media, selectedAlbum, searchText, newestFirst) {
         val filtered = media.filter { item ->
-            val matchesAlbum = selectedAlbum == "Semua" || item.album == selectedAlbum
+            val matchesAlbum = selectedAlbum == null || item.album == selectedAlbum
             val query = searchText.trim().lowercase(Locale.getDefault())
-            val matchesSearch = query.isEmpty() ||
-                item.name.lowercase(Locale.getDefault()).contains(query) ||
-                item.album.lowercase(Locale.getDefault()).contains(query)
-
+            val matchesSearch = query.isEmpty() || item.name.lowercase(Locale.getDefault()).contains(query)
             matchesAlbum && matchesSearch
         }
-
-        if (newestFirst) {
-            filtered.sortedByDescending { it.dateAdded }
-        } else {
-            filtered.sortedBy { it.dateAdded }
-        }
+        if (newestFirst) filtered.sortedByDescending { it.dateAdded } else filtered.sortedBy { it.dateAdded }
     }
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("GALERI-KU") })
+            TopAppBar(title = { 
+                Text(if (selectedAlbum != null) selectedAlbum!! else if (currentTab == 0) "Semua Foto" else "Album") 
+            })
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = currentTab == 0,
+                    onClick = { currentTab = 0 },
+                    icon = { Icon(Icons.Default.Home, contentDescription = "Foto") },
+                    label = { Text("Foto") }
+                )
+                NavigationBarItem(
+                    selected = currentTab == 1,
+                    onClick = { currentTab = 1; selectedAlbum = null },
+                    icon = { Icon(Icons.Default.List, contentDescription = "Album") },
+                    label = { Text("Album") }
+                )
+            }
         }
     ) { padding ->
         if (!hasPermission) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(24.dp),
+                modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("Izin akses foto dan video dibutuhkan untuk menampilkan galeri.")
                 Spacer(Modifier.height(12.dp))
-                Button(onClick = onRequestPermission) {
-                    Text("Izinkan akses")
-                }
+                Button(onClick = onRequestPermission) { Text("Izinkan akses") }
             }
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-            ) {
-                OutlinedTextField(
-                    value = searchText,
-                    onValueChange = { searchText = it },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    label = { Text("Cari foto, video, atau album") },
-                    singleLine = true
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("${visibleMedia.size} item")
-                    TextButton(onClick = { newestFirst = !newestFirst }) {
-                        Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑")
+            Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+                if (currentTab == 0) {
+                    // LAYAR FOTO
+                    if (selectedAlbum != null) {
+                        TextButton(onClick = { selectedAlbum = null }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                            Text("< Kembali ke Album")
+                        }
                     }
-                }
+                    
+                    OutlinedTextField(
+                        value = searchText,
+                        onValueChange = { searchText = it },
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                        label = { Text("Cari foto atau video") },
+                        singleLine = true
+                    )
 
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val albumOptions = listOf("Semua") + albums
-                    items(albumOptions) { album ->
-                        FilterChip(
-                            selected = selectedAlbum == album,
-                            onClick = { selectedAlbum = album },
-                            label = { Text(album) }
-                        )
-                    }
-                }
-
-                if (visibleMedia.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            if (media.isEmpty()) "Belum ada foto atau video"
-                            else "Tidak ada media yang cocok"
-                        )
+                        Text("${visibleMedia.size} item")
+                        TextButton(onClick = { newestFirst = !newestFirst }) {
+                            Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑")
+                        }
+                    }
+
+                    if (visibleMedia.isEmpty()) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Tidak ada media yang cocok")
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            columns = GridCells.Adaptive(minSize = 112.dp),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(4.dp)
+                        ) {
+                            items(items = visibleMedia, key = { it.uri.toString() }) { item ->
+                                MediaThumbnail(media = item, onClick = { previewMedia = item })
+                            }
+                        }
                     }
                 } else {
+                    // LAYAR ALBUM
                     LazyVerticalGrid(
-                        columns = GridCells.Adaptive(minSize = 112.dp),
+                        columns = GridCells.Adaptive(minSize = 120.dp),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(4.dp)
+                        contentPadding = PaddingValues(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(
-                            items = visibleMedia,
-                            key = { it.uri.toString() }
-                        ) { item ->
-                            MediaThumbnail(
-                                media = item,
-                                onClick = { previewMedia = item }
-                            )
+                        items(items = albums, key = { it.name }) { album ->
+                            AlbumThumbnail(album = album, onClick = {
+                                selectedAlbum = album.name
+                                currentTab = 0 // Pindah ke tab foto dengan filter album
+                            })
                         }
                     }
                 }
@@ -412,12 +367,7 @@ private fun GalleryScreen(
     }
 
     previewMedia?.let { item ->
-        MediaPreviewDialog(
-            media = item,
-            onDismiss = { previewMedia = null },
-            onShare = { onShare(item) },
-            onDelete = { deleteCandidate = item }
-        )
+        MediaPreviewDialog(media = item, onDismiss = { previewMedia = null }, onShare = { onShare(item) }, onDelete = { deleteCandidate = item })
     }
 
     deleteCandidate?.let { item ->
@@ -426,36 +376,39 @@ private fun GalleryScreen(
             title = { Text("Hapus media?") },
             text = { Text("Android mungkin akan meminta konfirmasi sebelum file dihapus.") },
             confirmButton = {
-                TextButton(
-                    onClick = {
-                        deleteCandidate = null
-                        previewMedia = null
-                        onDelete(item)
-                    }
-                ) {
-                    Text("Hapus")
-                }
+                TextButton(onClick = { deleteCandidate = null; previewMedia = null; onDelete(item) }) { Text("Hapus") }
             },
-            dismissButton = {
-                TextButton(onClick = { deleteCandidate = null }) {
-                    Text("Batal")
-                }
-            }
+            dismissButton = { TextButton(onClick = { deleteCandidate = null }) { Text("Batal") } }
         )
     }
 }
 
 @Composable
-private fun MediaThumbnail(
-    media: GalleryMedia,
-    onClick: () -> Unit
-) {
+private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
+    Column(modifier = Modifier.clickable(onClick = onClick)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(12.dp))
+        ) {
+            AsyncImage(
+                model = album.coverUri,
+                contentDescription = album.name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(text = album.name, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1)
+        Text(text = "${album.count} item", fontSize = 12.sp, color = Color.Gray)
+    }
+}
+
+@Composable
+private fun MediaThumbnail(media: GalleryMedia, onClick: () -> Unit) {
     Box(
-        modifier = Modifier
-            .padding(2.dp)
-            .fillMaxWidth()
-            .aspectRatio(1f)
-            .clickable(onClick = onClick)
+        modifier = Modifier.padding(2.dp).fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick)
     ) {
         AsyncImage(
             model = media.uri,
@@ -463,16 +416,11 @@ private fun MediaThumbnail(
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
-
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(6.dp)
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(6.dp)) {
             Text(
                 text = if (media.isVideo) "▶" else "",
                 modifier = Modifier.align(Alignment.BottomEnd),
-                color = MaterialTheme.colorScheme.onPrimary,
+                color = Color.White,
                 style = MaterialTheme.typography.titleMedium
             )
         }
@@ -480,72 +428,24 @@ private fun MediaThumbnail(
 }
 
 @Composable
-private fun MediaPreviewDialog(
-    media: GalleryMedia,
-    onDismiss: () -> Unit,
-    onShare: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false) // FULL SCREEN FIX
-    ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color.Black
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = media.name,
-                        color = Color.White,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1
-                    )
-                    TextButton(onClick = onDismiss) { 
-                        Text("Tutup", color = Color.White) 
-                    }
+private fun MediaPreviewDialog(media: GalleryMedia, onDismiss: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit) {
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
+            Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(text = media.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                    TextButton(onClick = onDismiss) { Text("Tutup", color = Color.White) }
                 }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f) // Biar ngisi sisa ruang di tengah
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (media.isVideo) {
-                        VideoPlayer(
-                            uri = media.uri,
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        VideoPlayer(uri = media.uri, modifier = Modifier.fillMaxWidth())
                     } else {
-                        AsyncImage(
-                            model = media.uri,
-                            contentDescription = media.name,
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        AsyncImage(model = media.uri, contentDescription = media.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                     }
                 }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onShare) { 
-                        Text("Bagikan", color = Color.White) 
-                    }
-                    TextButton(onClick = onDelete) { 
-                        Text("Hapus", color = Color.White) 
-                    }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onShare) { Text("Bagikan", color = Color.White) }
+                    TextButton(onClick = onDelete) { Text("Hapus", color = Color.White) }
                 }
             }
         }
@@ -553,10 +453,7 @@ private fun MediaPreviewDialog(
 }
 
 @Composable
-private fun VideoPlayer(
-    uri: Uri,
-    modifier: Modifier = Modifier
-) {
+private fun VideoPlayer(uri: Uri, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val player = remember(uri) {
         ExoPlayer.Builder(context).build().apply {
@@ -565,11 +462,7 @@ private fun VideoPlayer(
             playWhenReady = true
         }
     }
-
-    DisposableEffect(player) {
-        onDispose { player.release() }
-    }
-
+    DisposableEffect(player) { onDispose { player.release() } }
     AndroidView(
         modifier = modifier,
         factory = { viewContext ->
