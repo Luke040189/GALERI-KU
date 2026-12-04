@@ -14,7 +14,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,19 +31,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -51,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,7 +65,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -72,8 +83,10 @@ import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.luke040189.galeriku.ui.theme.GalerikuTheme
 import java.util.Locale
+import kotlinx.coroutines.delay
 
 data class GalleryMedia(
     val uri: Uri,
@@ -94,23 +107,26 @@ class MainActivity : ComponentActivity() {
 
     private val mediaItems = mutableStateOf<List<GalleryMedia>>(emptyList())
     private val hasMediaPermission = mutableStateOf(false)
+    private val isLoading = mutableStateOf(true)
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             updatePermissionState()
             if (hasMediaPermission.value) {
-                mediaItems.value = loadMedia()
+                loadMediaAsync()
+            } else {
+                isLoading.value = false
             }
         }
 
     private val deleteConfirmationLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
-            mediaItems.value = loadMedia()
+            loadMediaAsync()
         }
 
     private val legacyDeleteLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-            mediaItems.value = loadMedia()
+            loadMediaAsync()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -118,7 +134,9 @@ class MainActivity : ComponentActivity() {
 
         updatePermissionState()
         if (hasMediaPermission.value) {
-            mediaItems.value = loadMedia()
+            loadMediaAsync()
+        } else {
+            requestMediaPermission()
         }
 
         setContent {
@@ -126,16 +144,24 @@ class MainActivity : ComponentActivity() {
                 GalleryScreen(
                     media = mediaItems.value,
                     hasPermission = hasMediaPermission.value,
+                    isLoading = isLoading.value,
                     onRequestPermission = ::requestMediaPermission,
                     onShare = ::shareMedia,
                     onDelete = ::requestDelete
                 )
             }
         }
+    }
 
-        if (!hasMediaPermission.value) {
-            requestMediaPermission()
-        }
+    private fun loadMediaAsync() {
+        isLoading.value = true
+        Thread {
+            val loaded = loadMedia()
+            runOnUiThread {
+                mediaItems.value = loaded
+                isLoading.value = false
+            }
+        }.start()
     }
 
     private fun requestedPermissions(): Array<String> {
@@ -240,18 +266,18 @@ class MainActivity : ComponentActivity() {
 private fun GalleryScreen(
     media: List<GalleryMedia>,
     hasPermission: Boolean,
+    isLoading: Boolean,
     onRequestPermission: () -> Unit,
     onShare: (GalleryMedia) -> Unit,
     onDelete: (GalleryMedia) -> Unit
 ) {
-    var currentTab by remember { mutableStateOf(0) } // 0 = Foto, 1 = Album
+    var currentTab by remember { mutableStateOf(0) }
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var searchText by remember { mutableStateOf("") }
     var newestFirst by remember { mutableStateOf(true) }
-    var previewMedia by remember { mutableStateOf<GalleryMedia?>(null) }
+    var previewMediaIndex by remember { mutableStateOf<Int?>(null) }
     var deleteCandidate by remember { mutableStateOf<GalleryMedia?>(null) }
 
-    // Grouping media menjadi Album
     val albums = remember(media) {
         media.groupBy { it.album }
             .map { (name, items) -> Album(name, items.first().uri, items.size) }
@@ -301,10 +327,15 @@ private fun GalleryScreen(
                 Spacer(Modifier.height(12.dp))
                 Button(onClick = onRequestPermission) { Text("Izinkan akses") }
             }
+        } else if (isLoading) {
+            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+                Spacer(modifier = Modifier.height(16.dp))
+                Text("Memuat galeri...", modifier = Modifier.padding(top = 48.dp))
+            }
         } else {
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 if (currentTab == 0) {
-                    // LAYAR FOTO
                     if (selectedAlbum != null) {
                         TextButton(onClick = { selectedAlbum = null }, modifier = Modifier.padding(horizontal = 8.dp)) {
                             Text("< Kembali ke Album")
@@ -340,13 +371,18 @@ private fun GalleryScreen(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(4.dp)
                         ) {
-                            items(items = visibleMedia, key = { it.uri.toString() }) { item ->
-                                MediaThumbnail(media = item, onClick = { previewMedia = item })
+                            itemsIndexed(
+                                items = visibleMedia,
+                                key = { _, item -> item.uri.toString() }
+                            ) { index, item ->
+                                MediaThumbnail(
+                                    media = item, 
+                                    onClick = { previewMediaIndex = index }
+                                )
                             }
                         }
                     }
                 } else {
-                    // LAYAR ALBUM
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 120.dp),
                         modifier = Modifier.fillMaxSize(),
@@ -357,7 +393,7 @@ private fun GalleryScreen(
                         items(items = albums, key = { it.name }) { album ->
                             AlbumThumbnail(album = album, onClick = {
                                 selectedAlbum = album.name
-                                currentTab = 0 // Pindah ke tab foto dengan filter album
+                                currentTab = 0
                             })
                         }
                     }
@@ -366,8 +402,14 @@ private fun GalleryScreen(
         }
     }
 
-    previewMedia?.let { item ->
-        MediaPreviewDialog(media = item, onDismiss = { previewMedia = null }, onShare = { onShare(item) }, onDelete = { deleteCandidate = item })
+    previewMediaIndex?.let { index ->
+        MediaPreviewDialog(
+            mediaList = visibleMedia,
+            initialIndex = index,
+            onDismiss = { previewMediaIndex = null },
+            onShare = { onShare(it) },
+            onDelete = { deleteCandidate = it }
+        )
     }
 
     deleteCandidate?.let { item ->
@@ -376,7 +418,7 @@ private fun GalleryScreen(
             title = { Text("Hapus media?") },
             text = { Text("Android mungkin akan meminta konfirmasi sebelum file dihapus.") },
             confirmButton = {
-                TextButton(onClick = { deleteCandidate = null; previewMedia = null; onDelete(item) }) { Text("Hapus") }
+                TextButton(onClick = { deleteCandidate = null; previewMediaIndex = null; onDelete(item) }) { Text("Hapus") }
             },
             dismissButton = { TextButton(onClick = { deleteCandidate = null }) { Text("Batal") } }
         )
@@ -393,7 +435,10 @@ private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
                 .clip(RoundedCornerShape(12.dp))
         ) {
             AsyncImage(
-                model = album.coverUri,
+                model = ImageRequest.Builder(LocalContext.current)
+                    .data(album.coverUri)
+                    .crossfade(true)
+                    .build(),
                 contentDescription = album.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -408,10 +453,18 @@ private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
 @Composable
 private fun MediaThumbnail(media: GalleryMedia, onClick: () -> Unit) {
     Box(
-        modifier = Modifier.padding(2.dp).fillMaxWidth().aspectRatio(1f).clickable(onClick = onClick)
+        modifier = Modifier
+            .padding(2.dp)
+            .fillMaxWidth()
+            .aspectRatio(1f)
+            .clip(RoundedCornerShape(4.dp)) // Sudut melengkung modern
+            .clickable(onClick = onClick)
     ) {
         AsyncImage(
-            model = media.uri,
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(media.uri)
+                .crossfade(true)
+                .build(),
             contentDescription = media.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
@@ -427,28 +480,119 @@ private fun MediaThumbnail(media: GalleryMedia, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MediaPreviewDialog(media: GalleryMedia, onDismiss: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit) {
+private fun MediaPreviewDialog(
+    mediaList: List<GalleryMedia>,
+    initialIndex: Int,
+    onDismiss: () -> Unit,
+    onShare: (GalleryMedia) -> Unit,
+    onDelete: (GalleryMedia) -> Unit
+) {
+    val pagerState = rememberPagerState(initialPage = initialIndex) { mediaList.size }
+    var isImmersive by remember { mutableStateOf(false) } // State buat nyembunyiin UI
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(modifier = Modifier.fillMaxSize(), color = Color.Black) {
-            Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = media.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
-                    TextButton(onClick = onDismiss) { Text("Tutup", color = Color.White) }
-                }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    if (media.isVideo) {
-                        VideoPlayer(uri = media.uri, modifier = Modifier.fillMaxWidth())
-                    } else {
-                        AsyncImage(model = media.uri, contentDescription = media.name, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+            Column(modifier = Modifier.fillMaxSize()) {
+                
+                val currentMedia = mediaList[pagerState.currentPage]
+                
+                // Header (Sembunyi kalau immersive)
+                AnimatedVisibility(visible = !isImmersive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp), 
+                        horizontalArrangement = Arrangement.SpaceBetween, 
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = currentMedia.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                        TextButton(onClick = onDismiss) { Text("Tutup", color = Color.White) }
                     }
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onShare) { Text("Bagikan", color = Color.White) }
-                    TextButton(onClick = onDelete) { Text("Hapus", color = Color.White) }
+                
+                // Area Pager
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                ) { page ->
+                    val media = mediaList[page]
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pointerInput(Unit) {
+                                detectTapGestures(onTap = { isImmersive = !isImmersive }) // Tap buat toggle UI
+                            }, 
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (media.isVideo) {
+                            VideoPlayer(uri = media.uri, modifier = Modifier.fillMaxWidth())
+                        } else {
+                            ZoomableImage(uri = media.uri, contentDescription = media.name)
+                        }
+                    }
+                }
+                
+                // Footer (Sembunyi kalau immersive)
+                AnimatedVisibility(visible = !isImmersive) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp), 
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        TextButton(onClick = { onShare(currentMedia) }) { Text("Bagikan", color = Color.White) }
+                        TextButton(onClick = { onDelete(currentMedia) }) { Text("Hapus", color = Color.White) }
+                    }
                 }
             }
         }
+    }
+}
+
+// FITUR DOUBLE TAP & PINCH TO ZOOM
+@Composable
+fun ZoomableImage(uri: Uri, contentDescription: String) {
+    var scale by remember { mutableStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    
+    val state = rememberTransformableState { zoomChange, offsetChange, _ ->
+        scale = (scale * zoomChange).coerceIn(1f, 5f)
+        if (scale > 1f) {
+            offset += offsetChange
+        } else {
+            offset = Offset.Zero
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        // Logika Double Tap
+                        scale = if (scale > 1.5f) 1f else 2.5f
+                        offset = Offset.Zero
+                    }
+                )
+            }
+    ) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(uri)
+                .crossfade(true)
+                .build(),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = scale,
+                    scaleY = scale,
+                    translationX = offset.x,
+                    translationY = offset.y
+                )
+                .transformable(state = state)
+        )
     }
 }
 
