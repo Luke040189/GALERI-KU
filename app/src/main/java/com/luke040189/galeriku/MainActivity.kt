@@ -19,7 +19,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -36,18 +38,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +62,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -119,6 +126,7 @@ class MainActivity : ComponentActivity() {
     private val mediaItems = mutableStateOf<List<GalleryMedia>>(emptyList())
     private val hasMediaPermission = mutableStateOf(false)
     private val isLoading = mutableStateOf(true)
+    private val clearSelectionTrigger = mutableStateOf(0)
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -133,6 +141,7 @@ class MainActivity : ComponentActivity() {
     private val deleteConfirmationLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
+                clearSelectionTrigger.value += 1
                 loadMediaAsync()
             }
         }
@@ -140,6 +149,7 @@ class MainActivity : ComponentActivity() {
     private val legacyDeleteLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
+                clearSelectionTrigger.value += 1
                 loadMediaAsync()
             }
         }
@@ -160,9 +170,12 @@ class MainActivity : ComponentActivity() {
                     media = mediaItems.value,
                     hasPermission = hasMediaPermission.value,
                     isLoading = isLoading.value,
+                    clearSelectionKey = clearSelectionTrigger.value,
                     onRequestPermission = ::requestMediaPermission,
                     onShare = ::shareMedia,
-                    onDelete = ::requestDelete,
+                    onShareMultiple = ::shareMultipleMedia,
+                    onDelete = { requestDelete(listOf(it)) },
+                    onDeleteMultiple = ::requestDelete,
                     onSetWallpaper = ::setAsWallpaper
                 )
             }
@@ -290,6 +303,28 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent.createChooser(intent, "Bagikan media"))
     }
 
+    private fun shareMultipleMedia(items: List<GalleryMedia>) {
+        if (items.isEmpty()) return
+        if (items.size == 1) {
+            shareMedia(items.first())
+            return
+        }
+        val uris = ArrayList(items.map { it.uri })
+        val hasVideo = items.any { it.isVideo }
+        val hasImage = items.any { !it.isVideo }
+        val mime = when {
+            hasImage && hasVideo -> "*/*"
+            hasVideo -> "video/*"
+            else -> "image/*"
+        }
+        val intent = Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = mime
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        startActivity(Intent.createChooser(intent, "Bagikan ${items.size} media"))
+    }
+
     private fun setAsWallpaper(media: GalleryMedia) {
         if (media.isVideo) {
             Toast.makeText(this, "Hanya foto yang bisa dijadikan wallpaper", Toast.LENGTH_SHORT).show()
@@ -310,18 +345,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun requestDelete(media: GalleryMedia) {
+    private fun requestDelete(items: List<GalleryMedia>) {
+        if (items.isEmpty()) return
+        val uris = items.map { it.uri }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val pendingIntent: PendingIntent = MediaStore.createDeleteRequest(
                     contentResolver,
-                    listOf(media.uri)
+                    uris
                 )
                 deleteConfirmationLauncher.launch(
                     IntentSenderRequest.Builder(pendingIntent.intentSender).build()
                 )
             } else {
-                val intent = Intent(Intent.ACTION_DELETE).apply { data = media.uri }
+                val intent = Intent(Intent.ACTION_DELETE).apply { data = uris.first() }
                 legacyDeleteLauncher.launch(intent)
             }
         } catch (exception: Exception) {
@@ -340,9 +377,12 @@ private fun GalleryScreen(
     media: List<GalleryMedia>,
     hasPermission: Boolean,
     isLoading: Boolean,
+    clearSelectionKey: Int,
     onRequestPermission: () -> Unit,
     onShare: (GalleryMedia) -> Unit,
+    onShareMultiple: (List<GalleryMedia>) -> Unit,
     onDelete: (GalleryMedia) -> Unit,
+    onDeleteMultiple: (List<GalleryMedia>) -> Unit,
     onSetWallpaper: (GalleryMedia) -> Unit
 ) {
     var currentTab by remember { mutableStateOf(0) }
@@ -351,7 +391,30 @@ private fun GalleryScreen(
     var newestFirst by remember { mutableStateOf(true) }
     var previewMediaIndex by remember { mutableStateOf<Int?>(null) }
     var detailMedia by remember { mutableStateOf<GalleryMedia?>(null) }
-    var deleteCandidate by remember { mutableStateOf<GalleryMedia?>(null) }
+    var deleteCandidates by remember { mutableStateOf<List<GalleryMedia>>(emptyList()) }
+
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
+
+    fun exitSelectionMode() {
+        isSelectionMode = false
+        selectedUris = emptySet()
+    }
+
+    fun toggleSelect(uri: Uri) {
+        val next = selectedUris.toMutableSet()
+        if (next.contains(uri)) next.remove(uri) else next.add(uri)
+        selectedUris = next
+        if (selectedUris.isEmpty()) {
+            isSelectionMode = false
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(clearSelectionKey) {
+        if (clearSelectionKey > 0) {
+            exitSelectionMode()
+        }
+    }
 
     val albums = remember(media) {
         media.groupBy { it.album }
@@ -369,30 +432,95 @@ private fun GalleryScreen(
         if (newestFirst) filtered.sortedByDescending { it.dateAdded } else filtered.sortedBy { it.dateAdded }
     }
 
+    val selectedMediaList = remember(visibleMedia, selectedUris) {
+        visibleMedia.filter { selectedUris.contains(it.uri) }
+    }
+
     Scaffold(
         topBar = {
-            TopAppBar(title = {
-                Text(
-                    if (selectedAlbum != null) selectedAlbum!!
-                    else if (currentTab == 0) "Semua Foto"
-                    else "Album"
-                )
-            })
+            TopAppBar(
+                title = {
+                    if (isSelectionMode) {
+                        Text("${selectedUris.size} dipilih")
+                    } else {
+                        Text(
+                            if (selectedAlbum != null) selectedAlbum!!
+                            else if (currentTab == 0) "Semua Foto"
+                            else "Album"
+                        )
+                    }
+                },
+                actions = {
+                    if (isSelectionMode) {
+                        TextButton(
+                            onClick = {
+                                if (selectedUris.size == visibleMedia.size) {
+                                    selectedUris = emptySet()
+                                    isSelectionMode = false
+                                } else {
+                                    selectedUris = visibleMedia.map { it.uri }.toSet()
+                                }
+                            }
+                        ) {
+                            Text(
+                                if (selectedUris.size == visibleMedia.size) "Batal semua" else "Pilih semua"
+                            )
+                        }
+                        TextButton(onClick = { exitSelectionMode() }) {
+                            Text("Selesai")
+                        }
+                    }
+                }
+            )
         },
         bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = currentTab == 0,
-                    onClick = { currentTab = 0 },
-                    icon = { Icon(Icons.Default.Home, contentDescription = "Foto") },
-                    label = { Text("Foto") }
-                )
-                NavigationBarItem(
-                    selected = currentTab == 1,
-                    onClick = { currentTab = 1; selectedAlbum = null },
-                    icon = { Icon(Icons.Default.List, contentDescription = "Album") },
-                    label = { Text("Album") }
-                )
+            if (isSelectionMode) {
+                Surface(tonalElevation = 3.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = { onShareMultiple(selectedMediaList) },
+                            enabled = selectedMediaList.isNotEmpty(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Bagikan (${selectedMediaList.size})")
+                        }
+                        Button(
+                            onClick = { deleteCandidates = selectedMediaList },
+                            enabled = selectedMediaList.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Hapus (${selectedMediaList.size})")
+                        }
+                    }
+                }
+            } else {
+                NavigationBar {
+                    NavigationBarItem(
+                        selected = currentTab == 0,
+                        onClick = { currentTab = 0 },
+                        icon = { Icon(Icons.Default.Home, contentDescription = "Foto") },
+                        label = { Text("Foto") }
+                    )
+                    NavigationBarItem(
+                        selected = currentTab == 1,
+                        onClick = {
+                            exitSelectionMode()
+                            currentTab = 1
+                            selectedAlbum = null
+                        },
+                        icon = { Icon(Icons.Default.List, contentDescription = "Album") },
+                        label = { Text("Album") }
+                    )
+                }
             }
         }
     ) { padding ->
@@ -415,7 +543,7 @@ private fun GalleryScreen(
         } else {
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 if (currentTab == 0) {
-                    if (selectedAlbum != null) {
+                    if (selectedAlbum != null && !isSelectionMode) {
                         TextButton(
                             onClick = { selectedAlbum = null },
                             modifier = Modifier.padding(horizontal = 8.dp)
@@ -424,13 +552,15 @@ private fun GalleryScreen(
                         }
                     }
 
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                        label = { Text("Cari foto atau video") },
-                        singleLine = true
-                    )
+                    if (!isSelectionMode) {
+                        OutlinedTextField(
+                            value = searchText,
+                            onValueChange = { searchText = it },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                            label = { Text("Cari foto atau video") },
+                            singleLine = true
+                        )
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -438,8 +568,21 @@ private fun GalleryScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("${visibleMedia.size} item")
-                        TextButton(onClick = { newestFirst = !newestFirst }) {
-                            Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (visibleMedia.isNotEmpty()) {
+                                TextButton(
+                                    onClick = {
+                                        if (isSelectionMode) exitSelectionMode() else isSelectionMode = true
+                                    }
+                                ) {
+                                    Text(if (isSelectionMode) "Batal pilih" else "Pilih")
+                                }
+                            }
+                            if (!isSelectionMode) {
+                                TextButton(onClick = { newestFirst = !newestFirst }) {
+                                    Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑")
+                                }
+                            }
                         }
                     }
 
@@ -457,10 +600,25 @@ private fun GalleryScreen(
                                 items = visibleMedia,
                                 key = { _, item -> item.uri.toString() }
                             ) { index, item ->
+                                val isSelected = selectedUris.contains(item.uri)
                                 MediaThumbnail(
                                     media = item,
-                                    onClick = { previewMediaIndex = index },
-                                    onLongClick = { detailMedia = item }
+                                    isSelectionMode = isSelectionMode,
+                                    isSelected = isSelected,
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            toggleSelect(item.uri)
+                                        } else {
+                                            previewMediaIndex = index
+                                        }
+                                    },
+                                    onLongClick = {
+                                        if (isSelectionMode) {
+                                            toggleSelect(item.uri)
+                                        } else {
+                                            detailMedia = item
+                                        }
+                                    }
                                 )
                             }
                         }
@@ -498,29 +656,40 @@ private fun GalleryScreen(
             initialIndex = index,
             onDismiss = { previewMediaIndex = null },
             onShare = { onShare(it) },
-            onDelete = { deleteCandidate = it },
+            onDelete = { deleteCandidates = listOf(it) },
             onSetWallpaper = { onSetWallpaper(it) }
         )
     }
 
-    deleteCandidate?.let { item ->
+    if (deleteCandidates.isNotEmpty()) {
+        val count = deleteCandidates.size
+        val dialogMessage = if (count == 1) {
+            "Hapus \"${deleteCandidates.first().name}\"? Android mungkin akan meminta konfirmasi sebelum file dihapus."
+        } else {
+            "Hapus $count media terpilih? Android mungkin akan meminta konfirmasi sebelum file dihapus."
+        }
         AlertDialog(
-            onDismissRequest = { deleteCandidate = null },
-            title = { Text("Hapus media?") },
-            text = { Text("Android mungkin akan meminta konfirmasi sebelum file dihapus.") },
+            onDismissRequest = { deleteCandidates = emptyList() },
+            title = { Text(if (count == 1) "Hapus media?" else "Hapus $count media?") },
+            text = { Text(dialogMessage) },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        deleteCandidate = null
+                        val toDelete = deleteCandidates
+                        deleteCandidates = emptyList()
                         previewMediaIndex = null
-                        onDelete(item)
+                        if (toDelete.size == 1) {
+                            onDelete(toDelete.first())
+                        } else {
+                            onDeleteMultiple(toDelete)
+                        }
                     }
                 ) {
                     Text("Hapus")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteCandidate = null }) { Text("Batal") }
+                TextButton(onClick = { deleteCandidates = emptyList() }) { Text("Batal") }
             }
         )
     }
@@ -631,6 +800,8 @@ private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
 @Composable
 private fun MediaThumbnail(
     media: GalleryMedia,
+    isSelectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -652,8 +823,45 @@ private fun MediaThumbnail(
                 .build(),
             contentDescription = media.name,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer(
+                    scaleX = if (isSelected) 0.92f else 1f,
+                    scaleY = if (isSelected) 0.92f else 1f
+                )
         )
+
+        if (isSelected) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+            )
+        }
+
+        if (isSelectionMode) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(6.dp)
+                    .size(22.dp),
+                shape = CircleShape,
+                color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f),
+                border = BorderStroke(1.5.dp, Color.White)
+            ) {
+                if (isSelected) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Terpilih",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         Box(modifier = Modifier.fillMaxSize().padding(6.dp)) {
             Text(
                 text = if (media.isVideo) "▶" else "",
