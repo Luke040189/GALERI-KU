@@ -37,8 +37,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -72,6 +74,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -410,7 +413,7 @@ private fun GalleryScreen(
         }
     }
 
-    androidx.compose.runtime.LaunchedEffect(clearSelectionKey) {
+    LaunchedEffect(clearSelectionKey) {
         if (clearSelectionKey > 0) {
             exitSelectionMode()
         }
@@ -451,23 +454,28 @@ private fun GalleryScreen(
                     }
                 },
                 actions = {
-                    if (isSelectionMode) {
-                        TextButton(
-                            onClick = {
-                                if (selectedUris.size == visibleMedia.size) {
-                                    selectedUris = emptySet()
-                                    isSelectionMode = false
-                                } else {
-                                    selectedUris = visibleMedia.map { it.uri }.toSet()
+                    if (currentTab == 0 && visibleMedia.isNotEmpty()) {
+                        if (isSelectionMode) {
+                            TextButton(
+                                onClick = {
+                                    if (selectedUris.size == visibleMedia.size) {
+                                        exitSelectionMode()
+                                    } else {
+                                        selectedUris = visibleMedia.map { it.uri }.toSet()
+                                    }
                                 }
+                            ) {
+                                Text(
+                                    if (selectedUris.size == visibleMedia.size) "Batal semua" else "Pilih semua"
+                                )
                             }
-                        ) {
-                            Text(
-                                if (selectedUris.size == visibleMedia.size) "Batal semua" else "Pilih semua"
-                            )
-                        }
-                        TextButton(onClick = { exitSelectionMode() }) {
-                            Text("Selesai")
+                            TextButton(onClick = { exitSelectionMode() }) {
+                                Text("Batal")
+                            }
+                        } else {
+                            TextButton(onClick = { isSelectionMode = true }) {
+                                Text("Pilih")
+                            }
                         }
                     }
                 }
@@ -475,7 +483,10 @@ private fun GalleryScreen(
         },
         bottomBar = {
             if (isSelectionMode) {
-                Surface(tonalElevation = 3.dp) {
+                Surface(
+                    tonalElevation = 3.dp,
+                    modifier = Modifier.navigationBarsPadding()
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -568,21 +579,12 @@ private fun GalleryScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("${visibleMedia.size} item")
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (visibleMedia.isNotEmpty()) {
-                                TextButton(
-                                    onClick = {
-                                        if (isSelectionMode) exitSelectionMode() else isSelectionMode = true
-                                    }
-                                ) {
-                                    Text(if (isSelectionMode) "Batal pilih" else "Pilih")
-                                }
+                        if (!isSelectionMode) {
+                            TextButton(onClick = { newestFirst = !newestFirst }) {
+                                Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑")
                             }
-                            if (!isSelectionMode) {
-                                TextButton(onClick = { newestFirst = !newestFirst }) {
-                                    Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑")
-                                }
-                            }
+                        } else {
+                            Text("Tap foto untuk memilih", style = MaterialTheme.typography.bodySmall)
                         }
                     }
 
@@ -613,10 +615,11 @@ private fun GalleryScreen(
                                         }
                                     },
                                     onLongClick = {
-                                        if (isSelectionMode) {
-                                            toggleSelect(item.uri)
+                                        if (!isSelectionMode) {
+                                            isSelectionMode = true
+                                            selectedUris = setOf(item.uri)
                                         } else {
-                                            detailMedia = item
+                                            toggleSelect(item.uri)
                                         }
                                     }
                                 )
@@ -655,6 +658,7 @@ private fun GalleryScreen(
             mediaList = visibleMedia,
             initialIndex = index,
             onDismiss = { previewMediaIndex = null },
+            onShowDetail = { detailMedia = it },
             onShare = { onShare(it) },
             onDelete = { deleteCandidates = listOf(it) },
             onSetWallpaper = { onSetWallpaper(it) }
@@ -879,6 +883,7 @@ private fun MediaPreviewDialog(
     mediaList: List<GalleryMedia>,
     initialIndex: Int,
     onDismiss: () -> Unit,
+    onShowDetail: (GalleryMedia) -> Unit,
     onShare: (GalleryMedia) -> Unit,
     onDelete: (GalleryMedia) -> Unit,
     onSetWallpaper: (GalleryMedia) -> Unit
@@ -897,7 +902,11 @@ private fun MediaPreviewDialog(
 
                 AnimatedVisibility(visible = !isImmersive) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.75f))
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -934,9 +943,17 @@ private fun MediaPreviewDialog(
 
                 AnimatedVisibility(visible = !isImmersive) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(16.dp),
-                        horizontalArrangement = Arrangement.End
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color.Black.copy(alpha = 0.85f))
+                            .navigationBarsPadding()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        TextButton(onClick = { onShowDetail(currentMedia) }) {
+                            Text("Detail", color = Color.White)
+                        }
                         if (!currentMedia.isVideo) {
                             TextButton(onClick = { onSetWallpaper(currentMedia) }) {
                                 Text("Set Wallpaper", color = Color.White)
@@ -946,7 +963,7 @@ private fun MediaPreviewDialog(
                             Text("Bagikan", color = Color.White)
                         }
                         TextButton(onClick = { onDelete(currentMedia) }) {
-                            Text("Hapus", color = Color.White)
+                            Text("Hapus", color = Color.Red)
                         }
                     }
                 }
@@ -955,33 +972,22 @@ private fun MediaPreviewDialog(
     }
 }
 
-// FITUR DOUBLE TAP & PINCH TO ZOOM (VERSI ANTI KONFLIK)
+// PINCH TO ZOOM (TANPA DOUBLE TAP & AMAN SAAT SCALE <= 1F)
 @Composable
 fun ZoomableImage(uri: Uri, contentDescription: String) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
 
     val state = rememberTransformableState { zoomChange, offsetChange, _ ->
-        scale = (scale * zoomChange).coerceIn(1f, 5f)
-        if (scale > 1f) {
-            offset += offsetChange
-        } else {
-            offset = Offset.Zero
-        }
+        val nextScale = (scale * zoomChange).coerceIn(1f, 5f)
+        scale = nextScale
+        offset = if (nextScale > 1f) offset + offsetChange else Offset.Zero
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clipToBounds()
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onDoubleTap = {
-                        scale = if (scale > 1.5f) 1f else 2.5f
-                        offset = Offset.Zero
-                    }
-                )
-            }
     ) {
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
