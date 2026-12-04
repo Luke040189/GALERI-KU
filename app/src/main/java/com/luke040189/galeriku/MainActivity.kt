@@ -63,6 +63,7 @@ import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.luke040189.galeriku.ui.theme.GalerikuTheme
 import java.util.Locale
 
 data class GalleryMedia(
@@ -106,7 +107,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme {
+            GalerikuTheme {
                 GalleryScreen(
                     media = mediaItems.value,
                     hasPermission = hasMediaPermission.value,
