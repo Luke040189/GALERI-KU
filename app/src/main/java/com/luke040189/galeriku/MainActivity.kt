@@ -58,6 +58,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
@@ -484,16 +486,18 @@ private fun MediaPreviewDialog(
     onShare: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false) // FULL SCREEN FIX
+    ) {
         Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large
+            modifier = Modifier.fillMaxSize(),
+            color = Color.Black
         ) {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(12.dp)
+                    .fillMaxSize()
+                    .padding(16.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -502,36 +506,46 @@ private fun MediaPreviewDialog(
                 ) {
                     Text(
                         text = media.name,
+                        color = Color.White,
                         modifier = Modifier.weight(1f),
                         maxLines = 1
                     )
-                    TextButton(onClick = onDismiss) { Text("Tutup") }
+                    TextButton(onClick = onDismiss) { 
+                        Text("Tutup", color = Color.White) 
+                    }
                 }
 
-                if (media.isVideo) {
-                    VideoPlayer(
-                        uri = media.uri,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(360.dp)
-                    )
-                } else {
-                    AsyncImage(
-                        model = media.uri,
-                        contentDescription = media.name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(420.dp)
-                    )
+                Box(
+                    modifier = Modifier
+                        .weight(1f) // Biar ngisi sisa ruang di tengah
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (media.isVideo) {
+                        VideoPlayer(
+                            uri = media.uri,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        AsyncImage(
+                            model = media.uri,
+                            contentDescription = media.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    TextButton(onClick = onShare) { Text("Bagikan") }
-                    TextButton(onClick = onDelete) { Text("Hapus") }
+                    TextButton(onClick = onShare) { 
+                        Text("Bagikan", color = Color.White) 
+                    }
+                    TextButton(onClick = onDelete) { 
+                        Text("Hapus", color = Color.White) 
+                    }
                 }
             }
         }
