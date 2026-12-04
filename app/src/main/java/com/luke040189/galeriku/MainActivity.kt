@@ -91,7 +91,7 @@ data class Album(
 
 class MainActivity : ComponentActivity() {
 
-    // Inisialisasi ViewModel (Otak aplikasi)
+    // Inisialisasi ViewModel dengan Factory yang aman untuk CI/CD
     private val viewModel: GalleryViewModel by viewModels { 
         GalleryViewModelFactory(applicationContext) 
     }
@@ -254,7 +254,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Factory sederhana untuk ViewModel agar bisa menerima Context
+// PERBAIKAN FACTORY: Menggunakan pola standar yang aman untuk semua versi compiler Kotlin
 class GalleryViewModelFactory(private val context: android.content.Context) : androidx.lifecycle.ViewModelProvider.Factory {
     override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(GalleryViewModel::class.java)) {
@@ -668,7 +668,7 @@ private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
                 .fillMaxWidth()
                 .aspectRatio(1f)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant) // Placeholder background
+                .background(MaterialTheme.colorScheme.surfaceVariant)
         ) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
@@ -715,7 +715,7 @@ private fun MediaThumbnail(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surfaceVariant) // Placeholder warna abu saat loading
+                .background(MaterialTheme.colorScheme.surfaceVariant)
                 .graphicsLayer(
                     scaleX = if (isSelected) 0.92f else 1f,
                     scaleY = if (isSelected) 0.92f else 1f
@@ -855,7 +855,6 @@ private fun MediaPreviewDialog(
     }
 }
 
-// ✅ PERBAIKAN ZOOM: Diberi batas (clamp) agar gambar tidak terbang keluar layar saat di-drag
 @Composable
 fun ZoomableImage(uri: Uri, contentDescription: String) {
     var scale by remember { mutableStateOf(1f) }
@@ -864,10 +863,8 @@ fun ZoomableImage(uri: Uri, contentDescription: String) {
     val state = rememberTransformableState { zoomChange, offsetChange, _ ->
         val newScale = (scale * zoomChange).coerceIn(1f, 5f)
         
-        // Logika batas agar gambar tidak hilang saat di-zoom dan digeser
         val newOffset = if (newScale > 1f) {
-            // Batasi pergeseran maksimal agar tetap di dalam area layar
-            val maxOffset = (newScale - 1f) * 500f // Nilai aman untuk batas geser
+            val maxOffset = (newScale - 1f) * 500f
             val newX = (offset.x + offsetChange.x).coerceIn(-maxOffset, maxOffset)
             val newY = (offset.y + offsetChange.y).coerceIn(-maxOffset, maxOffset)
             Offset(newX, newY)
