@@ -14,6 +14,11 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables {
+            useSupportLibrary = true
+        }
     }
 
     // INI DIA BLOK SAKTINYA BUAT VERSI RELEASE (ANTI LAG)
@@ -25,7 +30,7 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug") // Biar bisa diinstall
+            signingConfig = signingConfigs.getByName("debug") // Biar bisa diinstall buat testing release
         }
     }
 
@@ -41,6 +46,13 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    
+    // Mencegah warning duplikat file META-INF saat build
+    packaging {
+        resources {
+            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+    }
 }
 
 dependencies {
@@ -55,10 +67,13 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     
-    // Tambahan buat fitur Pager (Swipe Kiri-Kanan)
+    // Tambahan buat fitur Pager (Swipe Kiri-Kanan) & Layouts
     implementation("androidx.compose.foundation:foundation") 
 
+    // 🌟 Lifecycle & ViewModel (Wajib ada buat GalleryViewModel kita)
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.8.7")
 
     // Memuat thumbnail foto/video dari URI MediaStore.
     implementation("io.coil-kt:coil-compose:2.7.0")
