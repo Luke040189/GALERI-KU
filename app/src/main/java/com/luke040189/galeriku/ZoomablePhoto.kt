@@ -33,19 +33,52 @@ fun ZoomablePhoto(
     var offset by remember { mutableStateOf(Offset.Zero) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     val scope = rememberCoroutineScope()
-
     val minScale = 0.35f
     val maxScale = 8f
-
     Box(
         Modifier.fillMaxSize()
             .onSizeChanged { containerSize = it }
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { onTap() })
-            }
+            .pointerInput(Unit) { detectTapGestures(onTap = { onTap() }) }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown()
                     do {
                         val event = awaitPointerEvent()
-                        val zoom
+                        val zoom = event.calculateZoom()
+                        val pan = event.calculatePan()
+                        val centroid = event.calculateCentroid(useCurrent = true)
+                        val center = Offset(containerSize.width / 2f, containerSize.height / 2f)
+                        if (zoom != 1f || pan != Offset.Zero) {
+                            val newScale = (scale * zoom).coerceIn(minScale, maxScale)
+                            val effectiveZoom = newScale / scale
+                            val newOffset = if (newScale < 1f) {
+                                (offset + pan) + (centroid - center - offset) * (1f - effectiveZoom)
+                            } else {
+                                val maxX = (containerSize.width * newScale - containerSize.width) / 2f
+                                val maxY = (containerSize.height * newScale - containerSize.height) / 2f
+                                Offset(
+                                    (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                    (offset.y + pan.y).coerceIn(-maxY, maxY)
+                                )
+                            }
+                            scale = newScale
+                            offset = newOffset
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (scale < 1f && scale >= 0.6f) {
+                        scope.launch { scale = 1f; offset = Offset.Zero }
+                    }
+                }
+            }
+    ) {
+        Image(
+            painter = painter,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize().graphicsLayer(
+                scaleX = scale, scaleY = scale,
+                translationX = offset.x, translationY = offset.y
+            )
+        )
+    }
+}
