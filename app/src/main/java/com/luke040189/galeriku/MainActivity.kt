@@ -5,6 +5,7 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.app.WallpaperManager
 import android.content.ContentUris
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -60,8 +61,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem as PlayerMediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -70,8 +75,11 @@ import coil.request.ImageRequest
 import com.luke040189.galeriku.ui.theme.GalerikuTheme
 import java.util.Date
 import java.util.Locale
-import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class GalleryMedia(
     val uri: Uri,
@@ -94,12 +102,13 @@ data class Album(
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: GalleryViewModel by viewModels { 
-        GalleryViewModelFactory(applicationContext) 
+    private val viewModel: GalleryViewModel by viewModels {
+        GalleryViewModelFactory(applicationContext)
     }
 
     private val hasMediaPermission = mutableStateOf(false)
     private val clearSelectionTrigger = mutableStateOf(0)
+    private val deleteSuccessTrigger = mutableStateOf(0)
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
@@ -108,20 +117,25 @@ class MainActivity : ComponentActivity() {
                 viewModel.refreshMedia()
             }
         }
+
     private val deleteConfirmationLauncher =
         registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
                 clearSelectionTrigger.value += 1
+                deleteSuccessTrigger.value += 1
                 viewModel.refreshMedia()
             }
         }
+
     private val legacyDeleteLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             if (result.resultCode == Activity.RESULT_OK) {
                 clearSelectionTrigger.value += 1
+                deleteSuccessTrigger.value += 1
                 viewModel.refreshMedia()
             }
         }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updatePermissionState()
@@ -139,6 +153,7 @@ class MainActivity : ComponentActivity() {
                     hasPermission = hasMediaPermission.value,
                     isLoading = isLoading,
                     clearSelectionKey = clearSelectionTrigger.value,
+                    deleteSuccessKey = deleteSuccessTrigger.value,
                     onRequestPermission = ::requestMediaPermission,
                     onShare = ::shareMedia,
                     onShareMultiple = ::shareMultipleMedia,
@@ -149,6 +164,7 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
     private fun requestedPermissions(): Array<String> {
         return when {
             Build.VERSION.SDK_INT >= 34 -> arrayOf(
@@ -163,15 +179,18 @@ class MainActivity : ComponentActivity() {
             else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
     }
+
     private fun requestMediaPermission() {
         permissionLauncher.launch(requestedPermissions())
     }
+
     private fun updatePermissionState() {
         val permissions = requestedPermissions()
         hasMediaPermission.value = permissions.any { permission ->
             ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
         }
     }
+
     private fun shareMedia(media: GalleryMedia) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = media.mimeType.ifBlank { if (media.isVideo) "video/*" else "image/*" }
@@ -180,6 +199,7 @@ class MainActivity : ComponentActivity() {
         }
         startActivity(Intent.createChooser(intent, "Bagikan media"))
     }
+
     private fun shareMultipleMedia(items: List<GalleryMedia>) {
         if (items.isEmpty()) return
         if (items.size == 1) {
@@ -201,6 +221,7 @@ class MainActivity : ComponentActivity() {
         }
         startActivity(Intent.createChooser(intent, "Bagikan ${items.size} media"))
     }
+
     private fun setAsWallpaper(media: GalleryMedia) {
         if (media.isVideo) {
             Toast.makeText(this, "Hanya foto yang bisa dijadikan wallpaper", Toast.LENGTH_SHORT).show()
@@ -220,6 +241,7 @@ class MainActivity : ComponentActivity() {
             ).show()
         }
     }
+
     private fun requestDelete(items: List<GalleryMedia>) {
         if (items.isEmpty()) return
         val uris = items.map { it.uri }
@@ -246,8 +268,8 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-class GalleryViewModelFactory(private val context: android.content.Context) : androidx.lifecycle.ViewModelProvider.Factory {
-    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+class GalleryViewModelFactory(private val context: Context) : ViewModelProvider.Factory {
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(GalleryViewModel::class.java)) {
             @Suppress("UNCHECKED_CAST")
             return GalleryViewModel(context) as T
@@ -263,6 +285,7 @@ private fun GalleryScreen(
     hasPermission: Boolean,
     isLoading: Boolean,
     clearSelectionKey: Int,
+    deleteSuccessKey: Int,
     onRequestPermission: () -> Unit,
     onShare: (GalleryMedia) -> Unit,
     onShareMultiple: (List<GalleryMedia>) -> Unit,
@@ -297,6 +320,12 @@ private fun GalleryScreen(
     LaunchedEffect(clearSelectionKey) {
         if (clearSelectionKey > 0) {
             exitSelectionMode()
+        }
+    }
+
+    LaunchedEffect(deleteSuccessKey) {
+        if (deleteSuccessKey > 0) {
+            previewMediaIndex = null
         }
     }
 
@@ -414,7 +443,7 @@ private fun GalleryScreen(
             }
         }
     ) { padding ->
-              if (!hasPermission) {
+        if (!hasPermission) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
                 verticalArrangement = Arrangement.Center,
@@ -546,7 +575,7 @@ private fun GalleryScreen(
     if (deleteCandidates.isNotEmpty()) {
         val count = deleteCandidates.size
         val dialogMessage = if (count == 1) {
-            "Hapus \"${deleteCandidates.first().name}\"? Android mungkin akan meminta konfirmasi sebelum file dihapus."
+            "Hapus "${deleteCandidates.first().name}"? Android mungkin akan meminta konfirmasi sebelum file dihapus."
         } else {
             "Hapus $count media terpilih? Android mungkin akan meminta konfirmasi sebelum file dihapus."
         }
@@ -559,7 +588,6 @@ private fun GalleryScreen(
                     onClick = {
                         val toDelete = deleteCandidates
                         deleteCandidates = emptyList()
-                        previewMediaIndex = null
                         if (toDelete.size == 1) {
                             onDelete(toDelete.first())
                         } else {
@@ -751,6 +779,7 @@ private fun MediaThumbnail(
         }
     }
 }
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MediaPreviewDialog(
@@ -763,8 +792,9 @@ private fun MediaPreviewDialog(
     onSetWallpaper: (GalleryMedia) -> Unit
 ) {
     var showInfo by remember { mutableStateOf(false) }
+    val safeInitialIndex = initialIndex.coerceIn(0, (mediaList.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(
-        initialPage = initialIndex,
+        initialPage = safeInitialIndex,
         pageCount = { mediaList.size }
     )
     var currentPageScale by remember { mutableStateOf(1f) }
@@ -777,7 +807,10 @@ private fun MediaPreviewDialog(
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Box(
             modifier = Modifier
@@ -791,7 +824,10 @@ private fun MediaPreviewDialog(
             ) { page ->
                 val item = mediaList[page]
                 if (item.isVideo) {
-                    VideoPlayerView(media = item)
+                    VideoPlayerView(
+                        media = item,
+                        isCurrentPage = page == pagerState.currentPage
+                    )
                 } else {
                     ZoomableImage(
                         media = item,
@@ -807,8 +843,11 @@ private fun MediaPreviewDialog(
             Row(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .zIndex(2f)
                     .fillMaxWidth()
-                    .padding(top = 12.dp, start = 8.dp, end = 8.dp),
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -827,15 +866,18 @@ private fun MediaPreviewDialog(
 
             AnimatedVisibility(
                 visible = showInfo && currentMedia != null,
-                modifier = Modifier.align(Alignment.TopCenter)
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .zIndex(2f)
             ) {
                 currentMedia?.let { item ->
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .statusBarsPadding()
                             .padding(top = 56.dp, start = 12.dp, end = 12.dp),
                         shape = RoundedCornerShape(12.dp),
-                        color = Color.Black.copy(alpha = 0.75f)
+                        color = Color.Black.copy(alpha = 0.8f)
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Text(item.name, color = Color.White, fontWeight = FontWeight.Bold, maxLines = 2)
@@ -850,14 +892,18 @@ private fun MediaPreviewDialog(
                     }
                 }
             }
+
             if (currentMedia != null) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .zIndex(2f)
                         .fillMaxWidth()
-                        .background(Color.Black.copy(alpha = 0.6f))
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly
+                        .background(Color.Black.copy(alpha = 0.8f))
+                        .navigationBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     TextButton(onClick = { onShowDetail(currentMedia) }) {
                         Text("Detail", color = Color.White)
@@ -935,20 +981,31 @@ private fun ZoomableImage(
 }
 
 @Composable
-private fun VideoPlayerView(media: GalleryMedia) {
+private fun VideoPlayerView(
+    media: GalleryMedia,
+    isCurrentPage: Boolean
+) {
     val context = LocalContext.current
-    val exoPlayer = remember {
+    val exoPlayer = remember(media.uri) {
         ExoPlayer.Builder(context).build().apply {
             setMediaItem(PlayerMediaItem.fromUri(media.uri))
             prepare()
-            playWhenReady = true
         }
     }
-    DisposableEffect(Unit) {
+
+    LaunchedEffect(isCurrentPage) {
+        exoPlayer.playWhenReady = isCurrentPage
+        if (!isCurrentPage) {
+            exoPlayer.pause()
+        }
+    }
+
+    DisposableEffect(media.uri) {
         onDispose {
             exoPlayer.release()
         }
     }
+
     AndroidView(
         factory = {
             PlayerView(it).apply {
@@ -960,12 +1017,12 @@ private fun VideoPlayerView(media: GalleryMedia) {
     )
 }
 
-class GalleryViewModel(private val context: android.content.Context) : androidx.lifecycle.ViewModel() {
-    private val _mediaItems = kotlinx.coroutines.flow.MutableStateFlow<List<GalleryMedia>>(emptyList())
-    val mediaItems: kotlinx.coroutines.flow.StateFlow<List<GalleryMedia>> = _mediaItems
+class GalleryViewModel(private val context: Context) : ViewModel() {
+    private val _mediaItems = MutableStateFlow<List<GalleryMedia>>(emptyList())
+    val mediaItems: StateFlow<List<GalleryMedia>> = _mediaItems
 
-    private val _isLoading = kotlinx.coroutines.flow.MutableStateFlow(true)
-    val isLoading: kotlinx.coroutines.flow.StateFlow<Boolean> = _isLoading
+    private val _isLoading = MutableStateFlow(true)
+    val isLoading: StateFlow<Boolean> = _isLoading
 
     init {
         refreshMedia()
@@ -975,7 +1032,9 @@ class GalleryViewModel(private val context: android.content.Context) : androidx.
         viewModelScope.launch {
             _isLoading.value = true
             try {
-                _mediaItems.value = loadMedia()
+                _mediaItems.value = withContext(Dispatchers.IO) {
+                    loadMedia()
+                }
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
@@ -1054,5 +1113,4 @@ class GalleryViewModel(private val context: android.content.Context) : androidx.
         }
         return result
     }
-
 }
