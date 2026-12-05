@@ -767,6 +767,12 @@ private fun MediaPreviewDialog(
         initialPage = initialIndex,
         pageCount = { mediaList.size }
     )
+    var currentPageScale by remember { mutableFloatStateOf(1f) }
+
+    LaunchedEffect(pagerState.currentPage) {
+        currentPageScale = 1f
+    }
+
     val currentMedia = mediaList.getOrNull(pagerState.currentPage)
 
     Dialog(
@@ -780,13 +786,21 @@ private fun MediaPreviewDialog(
         ) {
             HorizontalPager(
                 state = pagerState,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                userScrollEnabled = currentPageScale <= 1f
             ) { page ->
                 val item = mediaList[page]
                 if (item.isVideo) {
                     VideoPlayerView(media = item)
                 } else {
-                    ZoomableImage(media = item)
+                    ZoomableImage(
+                        media = item,
+                        onScaleChanged = { newScale ->
+                            if (page == pagerState.currentPage) {
+                                currentPageScale = newScale
+                            }
+                        }
+                    )
                 }
             }
 
@@ -867,23 +881,40 @@ private fun MediaPreviewDialog(
 }
 
 @Composable
-private fun ZoomableImage(media: GalleryMedia) {
-    var scale by remember { mutableStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+private fun ZoomableImage(
+    media: GalleryMedia,
+    onScaleChanged: (Float) -> Unit
+) {
+    var scale by remember(media.uri) { mutableFloatStateOf(1f) }
+    var offset by remember(media.uri) { mutableStateOf(Offset.Zero) }
+
     val state = rememberTransformableState { zoomChange, offsetChange, _ ->
-        scale = (scale * zoomChange).coerceIn(1f, 5f)
-        offset = if (scale > 1f) offset + offsetChange else Offset.Zero
+        val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+
+        scale = newScale
+        offset = if (newScale > 1f) {
+            offset + offsetChange
+        } else {
+            Offset.Zero
+        }
+
+        onScaleChanged(newScale)
     }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .clipToBounds()
-            .transformable(state = state)
-            .pointerInput(Unit) {
+            .transformable(
+                state = state,
+                canPan = { scale > 1f }
+            )
+            .pointerInput(media.uri) {
                 detectTapGestures(
                     onDoubleTap = {
                         scale = if (scale > 1f) 1f else 2.5f
                         offset = Offset.Zero
+                        onScaleChanged(scale)
                     }
                 )
             },
