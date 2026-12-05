@@ -576,7 +576,7 @@ private fun GalleryScreen(
         val count = deleteCandidates.size
         val singleName = deleteCandidates.first().name
         val dialogMessage = if (count == 1) {
-            "Hapus "$singleName"? Android mungkin akan meminta konfirmasi sebelum file dihapus."
+            "Hapus \"$singleName\"? Android mungkin akan meminta konfirmasi sebelum file dihapus."
         } else {
             "Hapus $count media terpilih? Android mungkin akan meminta konfirmasi sebelum file dihapus."
         }
@@ -651,7 +651,7 @@ private fun MediaDetailBottomSheet(
             )
             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
             DetailRow(label = "Album", value = media.album)
-            DetailRow(label = "Folder", value = media.relativePath)
+            DetailRow(label = "Folder", value = media.relativePath.ifBlank { "-" })
             DetailRow(label = "Resolusi", value = resolutionText)
             DetailRow(label = "Ukuran", value = formattedSize)
             DetailRow(label = "Tanggal", value = formattedDate)
@@ -1046,23 +1046,27 @@ class GalleryViewModel(private val context: Context) : ViewModel() {
 
     private fun loadMedia(): List<GalleryMedia> {
         val result = mutableListOf<GalleryMedia>()
-        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val isQOrAbove = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+        val collection = if (isQOrAbove) {
             MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
             MediaStore.Files.getContentUri("external")
         }
-        val projection = arrayOf(
-            MediaStore.Files.FileColumns._ID,
-            MediaStore.Files.FileColumns.DISPLAY_NAME,
-            MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME,
-            MediaStore.Files.FileColumns.RELATIVE_PATH,
-            MediaStore.Files.FileColumns.MIME_TYPE,
-            MediaStore.Files.FileColumns.DATE_ADDED,
-            MediaStore.Files.FileColumns.SIZE,
-            MediaStore.Files.FileColumns.WIDTH,
-            MediaStore.Files.FileColumns.HEIGHT,
-            MediaStore.Files.FileColumns.MEDIA_TYPE
-        )
+        val projection = buildList {
+            add(MediaStore.Files.FileColumns._ID)
+            add(MediaStore.Files.FileColumns.DISPLAY_NAME)
+            if (isQOrAbove) {
+                add(MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME)
+                add(MediaStore.Files.FileColumns.RELATIVE_PATH)
+            }
+            add(MediaStore.Files.FileColumns.MIME_TYPE)
+            add(MediaStore.Files.FileColumns.DATE_ADDED)
+            add(MediaStore.Files.FileColumns.SIZE)
+            add(MediaStore.Files.FileColumns.WIDTH)
+            add(MediaStore.Files.FileColumns.HEIGHT)
+            add(MediaStore.Files.FileColumns.MEDIA_TYPE)
+        }.toTypedArray()
+
         val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} IN (?, ?)"
         val selectionArgs = arrayOf(
             MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
@@ -1078,8 +1082,16 @@ class GalleryViewModel(private val context: Context) : ViewModel() {
         )?.use { cursor ->
             val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns._ID)
             val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DISPLAY_NAME)
-            val bucketColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME)
-            val relativeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.RELATIVE_PATH)
+            val bucketColumn = if (isQOrAbove) {
+                cursor.getColumnIndex(MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME)
+            } else {
+                -1
+            }
+            val relativeColumn = if (isQOrAbove) {
+                cursor.getColumnIndex(MediaStore.Files.FileColumns.RELATIVE_PATH)
+            } else {
+                -1
+            }
             val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.MIME_TYPE)
             val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATE_ADDED)
             val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.SIZE)
@@ -1095,13 +1107,22 @@ class GalleryViewModel(private val context: Context) : ViewModel() {
                 } else {
                     ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id)
                 }
-                val albumName = cursor.getString(bucketColumn) ?: "Lainnya"
+                val albumName = if (bucketColumn >= 0) {
+                    cursor.getString(bucketColumn) ?: "Lainnya"
+                } else {
+                    "Lainnya"
+                }
+                val relPath = if (relativeColumn >= 0) {
+                    cursor.getString(relativeColumn) ?: ""
+                } else {
+                    ""
+                }
                 result.add(
                     GalleryMedia(
                         uri = contentUri,
                         name = cursor.getString(nameColumn) ?: "Tanpa nama",
                         album = albumName,
-                        relativePath = cursor.getString(relativeColumn) ?: "",
+                        relativePath = relPath,
                         mimeType = cursor.getString(mimeColumn) ?: "",
                         dateAdded = cursor.getLong(dateColumn),
                         sizeBytes = cursor.getLong(sizeColumn),
