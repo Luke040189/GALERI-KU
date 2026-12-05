@@ -574,8 +574,9 @@ private fun GalleryScreen(
 
     if (deleteCandidates.isNotEmpty()) {
         val count = deleteCandidates.size
+        val singleName = deleteCandidates.first().name
         val dialogMessage = if (count == 1) {
-            "Hapus "${deleteCandidates.first().name}"? Android mungkin akan meminta konfirmasi sebelum file dihapus."
+            "Hapus "$singleName"? Android mungkin akan meminta konfirmasi sebelum file dihapus."
         } else {
             "Hapus $count media terpilih? Android mungkin akan meminta konfirmasi sebelum file dihapus."
         }
