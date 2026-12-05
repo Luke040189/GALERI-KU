@@ -29,6 +29,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -36,10 +37,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material3.*
@@ -76,10 +79,17 @@ import com.luke040189.galeriku.ui.theme.GalerikuTheme
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+enum class MediaFilter(val label: String) {
+    ALL("Semua"),
+    IMAGE("Foto"),
+    VIDEO("Video")
+}
 
 data class GalleryMedia(
     val uri: Uri,
@@ -147,13 +157,16 @@ class MainActivity : ComponentActivity() {
             GalerikuTheme {
                 val media by viewModel.mediaItems.collectAsStateWithLifecycle()
                 val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
+                val favorites by viewModel.favoriteUris.collectAsStateWithLifecycle()
 
                 GalleryScreen(
                     media = media,
+                    favorites = favorites,
                     hasPermission = hasMediaPermission.value,
                     isLoading = isLoading,
                     clearSelectionKey = clearSelectionTrigger.value,
                     deleteSuccessKey = deleteSuccessTrigger.value,
+                    onToggleFavorite = viewModel::toggleFavorite,
                     onRequestPermission = ::requestMediaPermission,
                     onShare = ::shareMedia,
                     onShareMultiple = ::shareMultipleMedia,
@@ -282,10 +295,12 @@ class GalleryViewModelFactory(private val context: Context) : ViewModelProvider.
 @Composable
 private fun GalleryScreen(
     media: List<GalleryMedia>,
+    favorites: Set<String>,
     hasPermission: Boolean,
     isLoading: Boolean,
     clearSelectionKey: Int,
     deleteSuccessKey: Int,
+    onToggleFavorite: (Uri) -> Unit,
     onRequestPermission: () -> Unit,
     onShare: (GalleryMedia) -> Unit,
     onShareMultiple: (List<GalleryMedia>) -> Unit,
@@ -293,13 +308,16 @@ private fun GalleryScreen(
     onDeleteMultiple: (List<GalleryMedia>) -> Unit,
     onSetWallpaper: (GalleryMedia) -> Unit
 ) {
-    var currentTab by remember { mutableStateOf(0) }
+    var currentTab by remember { mutableStateOf(0) } // 0 = Media, 1 = Album, 2 = Favorit
     var selectedAlbum by remember { mutableStateOf<String?>(null) }
     var searchText by remember { mutableStateOf("") }
+    var mediaFilter by remember { mutableStateOf(MediaFilter.ALL) }
+    var gridColumns by remember { mutableStateOf(3) } // 2, 3, atau 4 kolom
     var newestFirst by remember { mutableStateOf(true) }
     var previewMediaIndex by remember { mutableStateOf<Int?>(null) }
     var detailMedia by remember { mutableStateOf<GalleryMedia?>(null) }
     var deleteCandidates by remember { mutableStateOf<List<GalleryMedia>>(emptyList()) }
+    var albumPendingDelete by remember { mutableStateOf<Album?>(null) }
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
 
@@ -326,6 +344,9 @@ private fun GalleryScreen(
     LaunchedEffect(deleteSuccessKey) {
         if (deleteSuccessKey > 0) {
             previewMediaIndex = null
+            if (selectedAlbum != null && media.none { it.album == selectedAlbum }) {
+                selectedAlbum = null
+            }
         }
     }
 
@@ -335,12 +356,20 @@ private fun GalleryScreen(
             .sortedByDescending { it.count }
     }
 
-    val visibleMedia = remember(media, selectedAlbum, searchText, newestFirst) {
+    val visibleMedia = remember(media, favorites, currentTab, selectedAlbum, searchText, mediaFilter, newestFirst) {
         val filtered = media.filter { item ->
-            val matchesAlbum = selectedAlbum == null || item.album == selectedAlbum
+            val matchesTab = if (currentTab == 2) favorites.contains(item.uri.toString()) else true
+            val matchesAlbum = currentTab == 2 || selectedAlbum == null || item.album == selectedAlbum
+            val matchesType = when (mediaFilter) {
+                MediaFilter.ALL -> true
+                MediaFilter.IMAGE -> !item.isVideo
+                MediaFilter.VIDEO -> item.isVideo
+            }
             val query = searchText.trim().lowercase(Locale.getDefault())
-            val matchesSearch = query.isEmpty() || item.name.lowercase(Locale.getDefault()).contains(query)
-            matchesAlbum && matchesSearch
+            val matchesSearch = query.isEmpty() ||
+                item.name.lowercase(Locale.getDefault()).contains(query) ||
+                item.album.lowercase(Locale.getDefault()).contains(query)
+            matchesTab && matchesAlbum && matchesType && matchesSearch
         }
         if (newestFirst) filtered.sortedByDescending { it.dateAdded } else filtered.sortedBy { it.dateAdded }
     }
@@ -357,14 +386,16 @@ private fun GalleryScreen(
                         Text("${selectedUris.size} dipilih")
                     } else {
                         Text(
-                            if (selectedAlbum != null) selectedAlbum!!
-                            else if (currentTab == 0) "Semua Foto"
-                            else "Album"
+                            when (currentTab) {
+                                0 -> selectedAlbum ?: "Semua Media"
+                                1 -> "Album"
+                                else -> "Favorit (${favorites.size})"
+                            }
                         )
                     }
                 },
                 actions = {
-                    if (currentTab == 0 && visibleMedia.isNotEmpty()) {
+                    if (currentTab != 1 && visibleMedia.isNotEmpty()) {
                         if (isSelectionMode) {
                             TextButton(
                                 onClick = {
@@ -426,8 +457,8 @@ private fun GalleryScreen(
                     NavigationBarItem(
                         selected = currentTab == 0,
                         onClick = { currentTab = 0 },
-                        icon = { Icon(Icons.Default.Home, contentDescription = "Foto") },
-                        label = { Text("Foto") }
+                        icon = { Icon(Icons.Default.Home, contentDescription = "Media") },
+                        label = { Text("Media") }
                     )
                     NavigationBarItem(
                         selected = currentTab == 1,
@@ -438,6 +469,15 @@ private fun GalleryScreen(
                         },
                         icon = { Icon(Icons.Default.List, contentDescription = "Album") },
                         label = { Text("Album") }
+                    )
+                    NavigationBarItem(
+                        selected = currentTab == 2,
+                        onClick = {
+                            exitSelectionMode()
+                            currentTab = 2
+                        },
+                        icon = { Icon(Icons.Default.Favorite, contentDescription = "Favorit") },
+                        label = { Text("Favorit") }
                     )
                 }
             }
@@ -463,13 +503,13 @@ private fun GalleryScreen(
             }
         } else {
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-                if (currentTab == 0) {
-                    if (selectedAlbum != null && !isSelectionMode) {
+                if (currentTab != 1) {
+                    if (currentTab == 0 && selectedAlbum != null && !isSelectionMode) {
                         TextButton(
                             onClick = { selectedAlbum = null },
                             modifier = Modifier.padding(horizontal = 8.dp)
                         ) {
-                            Text("< Kembali ke Album")
+                            Text("< Kembali ke Semua Album")
                         }
                     }
                     if (!isSelectionMode) {
@@ -477,9 +517,32 @@ private fun GalleryScreen(
                             value = searchText,
                             onValueChange = { searchText = it },
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                            label = { Text("Cari foto atau video") },
+                            label = { Text("Cari nama file atau album") },
                             singleLine = true
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MediaFilter.entries.forEach { filterOption ->
+                                FilterChip(
+                                    selected = mediaFilter == filterOption,
+                                    onClick = { mediaFilter = filterOption },
+                                    label = { Text(filterOption.label) }
+                                )
+                            }
+                            listOf(2, 3, 4).forEach { cols ->
+                                FilterChip(
+                                    selected = gridColumns == cols,
+                                    onClick = { gridColumns = cols },
+                                    label = { Text("${cols}x") }
+                                )
+                            }
+                        }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
@@ -492,16 +555,19 @@ private fun GalleryScreen(
                                 Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑")
                             }
                         } else {
-                            Text("Tap foto untuk memilih", style = MaterialTheme.typography.bodySmall)
+                            Text("Tap media untuk memilih", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                     if (visibleMedia.isEmpty()) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Tidak ada media yang cocok")
+                            Text(
+                                if (currentTab == 2 && favorites.isEmpty()) "Belum ada media favorit"
+                                else "Tidak ada media yang cocok"
+                            )
                         }
                     } else {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 112.dp),
+                            columns = GridCells.Fixed(gridColumns),
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(4.dp)
                         ) {
@@ -510,10 +576,12 @@ private fun GalleryScreen(
                                 key = { _, item -> item.uri.toString() }
                             ) { index, item ->
                                 val isSelected = selectedUris.contains(item.uri)
+                                val isFav = favorites.contains(item.uri.toString())
                                 MediaThumbnail(
                                     media = item,
                                     isSelectionMode = isSelectionMode,
                                     isSelected = isSelected,
+                                    isFavorite = isFav,
                                     onClick = {
                                         if (isSelectionMode) {
                                             toggleSelect(item.uri)
@@ -542,10 +610,16 @@ private fun GalleryScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(items = albums, key = { it.name }) { album ->
-                            AlbumThumbnail(album = album, onClick = {
-                                selectedAlbum = album.name
-                                currentTab = 0
-                            })
+                            AlbumThumbnail(
+                                album = album,
+                                onClick = {
+                                    selectedAlbum = album.name
+                                    currentTab = 0
+                                },
+                                onLongClick = {
+                                    albumPendingDelete = album
+                                }
+                            )
                         }
                     }
                 }
@@ -553,9 +627,42 @@ private fun GalleryScreen(
         }
     }
 
+    albumPendingDelete?.let { album ->
+        val albumItems = remember(media, album.name) {
+            media.filter { it.album == album.name }
+        }
+        AlertDialog(
+            onDismissRequest = { albumPendingDelete = null },
+            title = { Text("Hapus album \"${album.name}\"?") },
+            text = {
+                Text("Semua ${albumItems.size} file di album \"${album.name}\" akan diminta untuk dihapus.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        albumPendingDelete = null
+                        if (albumItems.isNotEmpty()) {
+                            onDeleteMultiple(albumItems)
+                        }
+                    }
+                ) {
+                    Text("Hapus semua", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { albumPendingDelete = null }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+
     detailMedia?.let { item ->
+        val isFav = favorites.contains(item.uri.toString())
         MediaDetailBottomSheet(
             media = item,
+            isFavorite = isFav,
+            onToggleFavorite = { onToggleFavorite(item.uri) },
             onDismiss = { detailMedia = null }
         )
     }
@@ -564,6 +671,8 @@ private fun GalleryScreen(
         MediaPreviewDialog(
             mediaList = visibleMedia,
             initialIndex = index,
+            favorites = favorites,
+            onToggleFavorite = onToggleFavorite,
             onDismiss = { previewMediaIndex = null },
             onShowDetail = { detailMedia = it },
             onShare = { onShare(it) },
@@ -610,6 +719,8 @@ private fun GalleryScreen(
 @Composable
 private fun MediaDetailBottomSheet(
     media: GalleryMedia,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -640,11 +751,25 @@ private fun MediaDetailBottomSheet(
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = media.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = media.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onToggleFavorite) {
+                    Icon(
+                        imageVector = Icons.Default.Favorite,
+                        contentDescription = "Favorit",
+                        tint = if (isFavorite) Color(0xFFFF4D6D) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Text(
                 text = if (media.isVideo) "Tipe: Video" else "Tipe: Foto",
                 style = MaterialTheme.typography.bodyMedium
@@ -680,9 +805,21 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AlbumThumbnail(album: Album, onClick: () -> Unit) {
-    Column(modifier = Modifier.clickable(onClick = onClick)) {
+private fun AlbumThumbnail(
+    album: Album,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -712,6 +849,7 @@ private fun MediaThumbnail(
     media: GalleryMedia,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    isFavorite: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -746,6 +884,17 @@ private fun MediaThumbnail(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.22f))
+            )
+        }
+        if (isFavorite && !isSelectionMode) {
+            Icon(
+                imageVector = Icons.Default.Favorite,
+                contentDescription = "Favorit",
+                tint = Color(0xFFFF4D6D),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .size(16.dp)
             )
         }
         if (isSelectionMode) {
@@ -786,6 +935,8 @@ private fun MediaThumbnail(
 private fun MediaPreviewDialog(
     mediaList: List<GalleryMedia>,
     initialIndex: Int,
+    favorites: Set<String>,
+    onToggleFavorite: (Uri) -> Unit,
     onDismiss: () -> Unit,
     onShowDetail: (GalleryMedia) -> Unit,
     onShare: (GalleryMedia) -> Unit,
@@ -793,6 +944,7 @@ private fun MediaPreviewDialog(
     onSetWallpaper: (GalleryMedia) -> Unit
 ) {
     var showInfo by remember { mutableStateOf(false) }
+    var isSlideshowPlaying by remember { mutableStateOf(false) }
     val safeInitialIndex = initialIndex.coerceIn(0, (mediaList.size - 1).coerceAtLeast(0))
     val pagerState = rememberPagerState(
         initialPage = safeInitialIndex,
@@ -805,6 +957,20 @@ private fun MediaPreviewDialog(
     }
 
     val currentMedia = mediaList.getOrNull(pagerState.currentPage)
+
+    LaunchedEffect(isSlideshowPlaying, pagerState.currentPage, mediaList.size, currentMedia?.isVideo, currentPageScale) {
+        if (
+            isSlideshowPlaying &&
+            mediaList.size > 1 &&
+            currentMedia != null &&
+            !currentMedia.isVideo &&
+            currentPageScale <= 1f
+        ) {
+            delay(2800L)
+            val nextPage = (pagerState.currentPage + 1) % mediaList.size
+            pagerState.animateScrollToPage(nextPage)
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -860,8 +1026,16 @@ private fun MediaPreviewDialog(
                     color = Color.White,
                     style = MaterialTheme.typography.bodyMedium
                 )
-                TextButton(onClick = { showInfo = !showInfo }) {
-                    Text(if (showInfo) "Sembunyikan" else "Info", color = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { isSlideshowPlaying = !isSlideshowPlaying }) {
+                        Text(
+                            text = if (isSlideshowPlaying) "Stop Slide" else "Slide",
+                            color = if (isSlideshowPlaying) Color(0xFF7CE8FF) else Color.White
+                        )
+                    }
+                    TextButton(onClick = { showInfo = !showInfo }) {
+                        Text(if (showInfo) "Sembunyikan" else "Info", color = Color.White)
+                    }
                 }
             }
 
@@ -895,6 +1069,7 @@ private fun MediaPreviewDialog(
             }
 
             if (currentMedia != null) {
+                val isFav = favorites.contains(currentMedia.uri.toString())
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -906,6 +1081,12 @@ private fun MediaPreviewDialog(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    TextButton(onClick = { onToggleFavorite(currentMedia.uri) }) {
+                        Text(
+                            text = if (isFav) "♥ Favorit" else "♡ Favorit",
+                            color = if (isFav) Color(0xFFFF4D6D) else Color.White
+                        )
+                    }
                     TextButton(onClick = { onShowDetail(currentMedia) }) {
                         Text("Detail", color = Color.White)
                     }
@@ -1019,14 +1200,29 @@ private fun VideoPlayerView(
 }
 
 class GalleryViewModel(private val context: Context) : ViewModel() {
+    private val prefs = context.getSharedPreferences("galeriku_prefs", Context.MODE_PRIVATE)
+
     private val _mediaItems = MutableStateFlow<List<GalleryMedia>>(emptyList())
     val mediaItems: StateFlow<List<GalleryMedia>> = _mediaItems
 
     private val _isLoading = MutableStateFlow(true)
     val isLoading: StateFlow<Boolean> = _isLoading
 
+    private val _favoriteUris = MutableStateFlow(
+        prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
+    )
+    val favoriteUris: StateFlow<Set<String>> = _favoriteUris
+
     init {
         refreshMedia()
+    }
+
+    fun toggleFavorite(uri: Uri) {
+        val key = uri.toString()
+        val next = _favoriteUris.value.toMutableSet()
+        if (next.contains(key)) next.remove(key) else next.add(key)
+        _favoriteUris.value = next
+        prefs.edit().putStringSet("favorites", next).apply()
     }
 
     fun refreshMedia() {
