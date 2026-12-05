@@ -850,8 +850,7 @@ private fun MediaPreviewDialog(
                     }
                 }
             }
-
-            currentMedia?.let { item ->
+            if (currentMedia != null) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -860,18 +859,18 @@ private fun MediaPreviewDialog(
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
-                    TextButton(onClick = { onShowDetail(item) }) {
+                    TextButton(onClick = { onShowDetail(currentMedia) }) {
                         Text("Detail", color = Color.White)
                     }
-                    TextButton(onClick = { onShare(item) }) {
+                    TextButton(onClick = { onShare(currentMedia) }) {
                         Text("Bagikan", color = Color.White)
                     }
-                    if (!item.isVideo) {
-                        TextButton(onClick = { onSetWallpaper(item) }) {
+                    if (!currentMedia.isVideo) {
+                        TextButton(onClick = { onSetWallpaper(currentMedia) }) {
                             Text("Wallpaper", color = Color.White)
                         }
                     }
-                    TextButton(onClick = { onDelete(item) }) {
+                    TextButton(onClick = { onDelete(currentMedia) }) {
                         Text("Hapus", color = Color(0xFFFF6B6B))
                     }
                 }
