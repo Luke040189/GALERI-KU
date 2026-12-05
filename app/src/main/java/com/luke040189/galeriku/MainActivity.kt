@@ -477,234 +477,6 @@ private fun GalleryScreen(
                             contentPadding = PaddingValues(4.dp)
                         ) {
                             itemsIndexed(
-                       press("UNCHECKED_CAST")
-            return GalleryViewModel(context) as T
-        }
-        throw IllegalArgumentException("Unknown ViewModel class")
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun GalleryScreen(
-    media: List<GalleryMedia>,
-    hasPermission: Boolean,
-    isLoading: Boolean,
-    clearSelectionKey: Int,
-    onRequestPermission: () -> Unit,
-    onShare: (GalleryMedia) -> Unit,
-    onShareMultiple: (List<GalleryMedia>) -> Unit,
-    onDelete: (GalleryMedia) -> Unit,
-    onDeleteMultiple: (List<GalleryMedia>) -> Unit,
-    onSetWallpaper: (GalleryMedia) -> Unit
-) {
-    var currentTab by remember { mutableStateOf(0) }
-    var selectedAlbum by remember { mutableStateOf<String?>(null) }
-    var searchText by remember { mutableStateOf("") }
-    var newestFirst by remember { mutableStateOf(true) }
-    var previewMediaIndex by remember { mutableStateOf<Int?>(null) }
-    var detailMedia by remember { mutableStateOf<GalleryMedia?>(null) }
-    var deleteCandidates by remember { mutableStateOf<List<GalleryMedia>>(emptyList()) }
-    var isSelectionMode by remember { mutableStateOf(false) }
-    var selectedUris by remember { mutableStateOf<Set<Uri>>(emptySet()) }
-
-    fun exitSelectionMode() {
-        isSelectionMode = false
-        selectedUris = emptySet()
-    }
-
-    fun toggleSelect(uri: Uri) {
-        val next = selectedUris.toMutableSet()
-        if (next.contains(uri)) next.remove(uri) else next.add(uri)
-        selectedUris = next
-        if (selectedUris.isEmpty()) {
-            isSelectionMode = false
-        }
-    }
-
-    LaunchedEffect(clearSelectionKey) {
-        if (clearSelectionKey > 0) {
-            exitSelectionMode()
-        }
-    }
-
-    val albums = remember(media) {
-        media.groupBy { it.album }
-            .map { (name, items) -> Album(name, items.first().uri, items.size) }
-            .sortedByDescending { it.count }
-    }
-
-    val visibleMedia = remember(media, selectedAlbum, searchText, newestFirst) {
-        val filtered = media.filter { item ->
-            val matchesAlbum = selectedAlbum == null || item.album == selectedAlbum
-            val query = searchText.trim().lowercase(Locale.getDefault())
-            val matchesSearch = query.isEmpty() || item.name.lowercase(Locale.getDefault()).contains(query)
-            matchesAlbum && matchesSearch
-        }
-        if (newestFirst) filtered.sortedByDescending { it.dateAdded } else filtered.sortedBy { it.dateAdded }
-    }
-
-    val selectedMediaList = remember(visibleMedia, selectedUris) {
-        visibleMedia.filter { selectedUris.contains(it.uri) }
-    }
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (isSelectionMode) {
-                        Text("${selectedUris.size} dipilih")
-                    } else {
-                        Text(
-                            if (selectedAlbum != null) selectedAlbum!!
-                            else if (currentTab == 0) "Semua Foto"
-                            else "Album"
-                        )
-                    }
-                },
-                actions = {
-                    if (currentTab == 0 && visibleMedia.isNotEmpty()) {
-                        if (isSelectionMode) {
-                            TextButton(
-                                onClick = {
-                                    if (selectedUris.size == visibleMedia.size) {
-                                        exitSelectionMode()
-                                    } else {
-                                        selectedUris = visibleMedia.map { it.uri }.toSet()
-                                    }
-                                }
-                            ) {
-                                Text(if (selectedUris.size == visibleMedia.size) "Batal semua" else "Pilih semua")
-                            }
-                            TextButton(onClick = { exitSelectionMode() }) {
-                                Text("Batal")
-                            }
-                        } else {
-                            TextButton(onClick = { isSelectionMode = true }) {
-                                Text("Pilih")
-                            }
-                        }
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            if (isSelectionMode) {
-                Surface(
-                    tonalElevation = 3.dp,
-                    modifier = Modifier.navigationBarsPadding()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedButton(
-                            onClick = { onShareMultiple(selectedMediaList) },
-                            enabled = selectedMediaList.isNotEmpty(),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Bagikan (${selectedMediaList.size})")
-                        }
-                        Button(
-                            onClick = { deleteCandidates = selectedMediaList },
-                            enabled = selectedMediaList.isNotEmpty(),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Hapus (${selectedMediaList.size})")
-                        }
-                    }
-                }
-            } else {
-                NavigationBar {
-                    NavigationBarItem(
-                        selected = currentTab == 0,
-                        onClick = { currentTab = 0 },
-                        icon = { Icon(Icons.Default.Home, contentDescription = "Foto") },
-                        label = { Text("Foto") }
-                    )
-                    NavigationBarItem(
-                        selected = currentTab == 1,
-                        onClick = {
-                            exitSelectionMode()
-                            currentTab = 1
-                            selectedAlbum = null
-                        },
-                        icon = { Icon(Icons.Default.List, contentDescription = "Album") },
-                        label = { Text("Album") }
-                    )
-                }
-            }
-        }
-    ) { padding ->
-              if (!hasPermission) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(padding).padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text("Izin akses foto dan video dibutuhkan untuk menampilkan galeri.")
-                Spacer(Modifier.height(12.dp))
-                Button(onClick = onRequestPermission) { Text("Izinkan akses") }
-            }
-        } else if (isLoading) {
-            Box(modifier = Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircularProgressIndicator()
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text("Memuat galeri...", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        } else {
-            Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-                if (currentTab == 0) {
-                    if (selectedAlbum != null && !isSelectionMode) {
-                        TextButton(
-                            onClick = { selectedAlbum = null },
-                            modifier = Modifier.padding(horizontal = 8.dp)
-                        ) {
-                            Text("< Kembali ke Album")
-                        }
-                    }
-                    if (!isSelectionMode) {
-                        OutlinedTextField(
-                            value = searchText,
-                            onValueChange = { searchText = it },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                            label = { Text("Cari foto atau video") },
-                            singleLine = true
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("${visibleMedia.size} item")
-                        if (!isSelectionMode) {
-                            TextButton(onClick = { newestFirst = !newestFirst }) {
-                                Text(if (newestFirst) "Terbaru ↓" else "Terlama ↑")
-                            }
-                        } else {
-                            Text("Tap foto untuk memilih", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    if (visibleMedia.isEmpty()) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Tidak ada media yang cocok")
-                        }
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 112.dp),
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(4.dp)
-                        ) {
-                            itemsIndexed(
                                 items = visibleMedia,
                                 key = { _, item -> item.uri.toString() }
                             ) { index, item ->
@@ -995,7 +767,7 @@ private fun MediaPreviewDialog(
         initialPage = initialIndex,
         pageCount = { mediaList.size }
     )
-    var currentPageScale by remember { mutableFloatStateOf(1f) }
+    var currentPageScale by remember { mutableStateOf(1f) }
 
     LaunchedEffect(pagerState.currentPage) {
         currentPageScale = 1f
@@ -1108,24 +880,19 @@ private fun MediaPreviewDialog(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ZoomableImage(
     media: GalleryMedia,
     onScaleChanged: (Float) -> Unit
 ) {
-    var scale by remember(media.uri) { mutableFloatStateOf(1f) }
+    var scale by remember(media.uri) { mutableStateOf(1f) }
     var offset by remember(media.uri) { mutableStateOf(Offset.Zero) }
 
     val state = rememberTransformableState { zoomChange, offsetChange, _ ->
         val newScale = (scale * zoomChange).coerceIn(1f, 5f)
-
         scale = newScale
-        offset = if (newScale > 1f) {
-            offset + offsetChange
-        } else {
-            Offset.Zero
-        }
-
+        offset = if (newScale > 1f) offset + offsetChange else Offset.Zero
         onScaleChanged(newScale)
     }
 
