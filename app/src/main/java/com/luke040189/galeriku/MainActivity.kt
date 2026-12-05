@@ -830,7 +830,7 @@ private fun AlbumThumbnail(
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data(album.coverUri)
-                    .crossfade(true)
+                    .crossfade(false)
                     .build(),
                 contentDescription = album.name,
                 contentScale = ContentScale.Crop,
@@ -867,7 +867,7 @@ private fun MediaThumbnail(
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
                 .data(media.uri)
-                .crossfade(true)
+                .crossfade(false)
                 .build(),
             contentDescription = media.name,
             contentScale = ContentScale.Crop,
@@ -968,7 +968,7 @@ private fun MediaPreviewDialog(
         ) {
             delay(2800L)
             val nextPage = (pagerState.currentPage + 1) % mediaList.size
-            pagerState.animateScrollToPage(nextPage)
+            pagerState.scrollToPage(nextPage)
         }
     }
 
@@ -1145,7 +1145,7 @@ private fun ZoomableImage(
         AsyncImage(
             model = ImageRequest.Builder(LocalContext.current)
                 .data(media.uri)
-                .crossfade(true)
+                .crossfade(false)
                 .build(),
             contentDescription = media.name,
             contentScale = ContentScale.Fit,
