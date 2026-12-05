@@ -91,7 +91,6 @@ data class Album(
 
 class MainActivity : ComponentActivity() {
 
-    // Inisialisasi ViewModel dengan Factory yang aman untuk CI/CD
     private val viewModel: GalleryViewModel by viewModels { 
         GalleryViewModelFactory(applicationContext) 
     }
@@ -254,7 +253,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// PERBAIKAN FACTORY: Menggunakan pola standar yang aman untuk semua versi compiler Kotlin
 class GalleryViewModelFactory(private val context: android.content.Context) : androidx.lifecycle.ViewModelProvider.Factory {
     override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
         if (modelClass.isAssignableFrom(GalleryViewModel::class.java)) {
@@ -774,6 +772,9 @@ private fun MediaPreviewDialog(
 ) {
     val pagerState = rememberPagerState(initialPage = initialIndex) { mediaList.size }
     var isImmersive by remember { mutableStateOf(false) }
+    
+    // STATE BARU: Melacak apakah gambar sedang di-zoom
+    var isZoomed by remember { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -805,6 +806,8 @@ private fun MediaPreviewDialog(
 
                 HorizontalPager(
                     state = pagerState,
+                    // PERBAIKAN: Matikan swipe pager jika gambar sedang di-zoom
+                    userScrollEnabled = !isZoomed,
                     modifier = Modifier.weight(1f).fillMaxWidth()
                 ) { page ->
                     val media = mediaList[page]
@@ -819,7 +822,12 @@ private fun MediaPreviewDialog(
                         if (media.isVideo) {
                             VideoPlayer(uri = media.uri, modifier = Modifier.fillMaxWidth())
                         } else {
-                            ZoomableImage(uri = media.uri, contentDescription = media.name)
+                            // PERBAIKAN: Kirim callback status zoom ke ZoomableImage
+                            ZoomableImage(
+                                uri = media.uri, 
+                                contentDescription = media.name,
+                                onZoomChanged = { zoomed -> isZoomed = zoomed }
+                            )
                         }
                     }
                 }
@@ -856,14 +864,24 @@ private fun MediaPreviewDialog(
 }
 
 @Composable
-fun ZoomableImage(uri: Uri, contentDescription: String) {
+fun ZoomableImage(
+    uri: Uri, 
+    contentDescription: String,
+    onZoomChanged: (Boolean) -> Unit = {} // PARAMETER BARU
+) {
     var scale by remember { mutableStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
     
+    // PERBAIKAN: Deteksi perubahan zoom dan beri tahu parent (threshold 1.05f agar tidak jitter)
+    val isCurrentlyZoomed = scale > 1.05f
+    LaunchedEffect(isCurrentlyZoomed) {
+        onZoomChanged(isCurrentlyZoomed)
+    }
+
     val state = rememberTransformableState { zoomChange, offsetChange, _ ->
         val newScale = (scale * zoomChange).coerceIn(1f, 5f)
         
-        val newOffset = if (newScale > 1f) {
+        val newOffset = if (newScale > 1.05f) { // PERBAIKAN: Threshold 1.05f
             val maxOffset = (newScale - 1f) * 500f
             val newX = (offset.x + offsetChange.x).coerceIn(-maxOffset, maxOffset)
             val newY = (offset.y + offsetChange.y).coerceIn(-maxOffset, maxOffset)
@@ -897,7 +915,8 @@ fun ZoomableImage(uri: Uri, contentDescription: String) {
                     translationY = offset.y
                 )
                 .then(
-                    if (scale > 1f) {
+                    // PERBAIKAN: Hanya aktifkan transformable jika benar-benar di-zoom (> 1.05f)
+                    if (scale > 1.05f) {
                         Modifier.transformable(state = state)
                     } else {
                         Modifier
