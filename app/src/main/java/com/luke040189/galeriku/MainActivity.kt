@@ -70,6 +70,8 @@ import coil.request.ImageRequest
 import com.luke040189.galeriku.ui.theme.GalerikuTheme
 import java.util.Date
 import java.util.Locale
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 
 data class GalleryMedia(
     val uri: Uri,
@@ -1028,5 +1030,4 @@ class GalleryViewModel(private val context: android.content.Context) : androidx.
         return result
     }
 
-    private val viewModelScope = androidx.lifecycle.viewModelScope
 }
